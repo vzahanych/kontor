@@ -1,0 +1,5 @@
+apiVersion: v2
+name: check
+description: Jobs that log in with certificates from Vault to PgBouncer, PostgreSQL and Kafka
+type: application
+version: 0.1.0

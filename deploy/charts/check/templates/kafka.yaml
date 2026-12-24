@@ -1,0 +1,43 @@
+# The topics that incoming-payments consumes. The certificate of gateway
+# publishes to all of them, because the environment has no process of the
+# other services. check.sh removes these resources at its end.
+{{- range $topic, $partitions := dict "gateway.v1" 4 "screening.v1" 1 "booking.v1" 1 }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: {{ $topic }}
+  namespace: kontor-platform
+  labels:
+    strimzi.io/cluster: kontor
+spec:
+  partitions: {{ $partitions }}
+  replicas: 1
+{{- end }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: gateway
+  namespace: kontor-platform
+  labels:
+    strimzi.io/cluster: kontor
+spec:
+  authentication:
+    type: tls-external
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: gateway.v1
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: screening.v1
+        operations: [Write, Describe]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gateway

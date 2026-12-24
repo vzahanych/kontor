@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package gateway.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "kontor/v1/options.proto";
+import "payment/v1/payment.proto";
+
+// PaymentMessageReceived is published when a payment arrived from another
+// bank. The gateway creates the payment_id, by which every service then names
+// the payment.
+message PaymentMessageReceived {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  payment.v1.Payment payment = 2 [(buf.validate.field).required = true];
+  google.protobuf.Timestamp received_at = 3 [(buf.validate.field).required = true];
+}
+
+// ReturnMessageSent is published when the money of a payment was sent back to
+// the bank of the debtor.
+message ReturnMessageSent {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  // The identifier of the return message.
+  string return_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp sent_at = 3 [(buf.validate.field).required = true];
+}

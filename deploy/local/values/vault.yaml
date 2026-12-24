@@ -1,0 +1,76 @@
+global:
+  tlsDisable: false
+
+injector:
+  enabled: false
+
+server:
+  image:
+    repository: hashicorp/vault
+    tag: 2.2.2
+
+  # The CLI inside the pod reaches Vault on the loopback address and verifies
+  # the certificate against the service name.
+  extraEnvironmentVars:
+    VAULT_CACERT: /vault/tls/ca.crt
+    VAULT_TLS_SERVER_NAME: vault.vault.svc
+
+  volumes:
+    - name: tls
+      secret:
+        secretName: vault-server-tls
+    - name: unseal
+      secret:
+        secretName: vault-unseal
+        optional: true
+    - name: scripts
+      configMap:
+        name: vault-scripts
+  volumeMounts:
+    - name: tls
+      mountPath: /vault/tls
+      readOnly: true
+    - name: unseal
+      mountPath: /vault/unseal
+      readOnly: true
+    - name: scripts
+      mountPath: /vault/scripts
+      readOnly: true
+
+  # A restarted pod unseals itself with the key share stored in the cluster.
+  # The key does not exist before "vault operator init" has run.
+  postStart:
+    - /bin/sh
+    - -c
+    - |
+      [ -f /vault/unseal/key ] || exit 0
+      tries=0
+      until vault status >/dev/null 2>&1 || [ $? -eq 2 ]; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 60 ] || exit 1
+        sleep 1
+      done
+      vault operator unseal "$(cat /vault/unseal/key)" >/dev/null
+
+  dataStorage:
+    size: 1Gi
+
+  ha:
+    enabled: true
+    replicas: 1
+    raft:
+      enabled: true
+      config: |
+        listener "tcp" {
+          address         = "[::]:8200"
+          cluster_address = "[::]:8201"
+          tls_cert_file   = "/vault/tls/tls.crt"
+          tls_key_file    = "/vault/tls/tls.key"
+          tls_min_version = "tls13"
+        }
+
+        storage "raft" {
+          path = "/vault/data"
+        }
+
+        service_registration "kubernetes" {}

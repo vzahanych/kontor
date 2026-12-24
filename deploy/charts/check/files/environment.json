@@ -1,0 +1,55 @@
+{
+  "tenants": ["bank-a", "bank-b"],
+  "vault": {
+    "address": "https://vault.vault.svc:8200"
+  },
+  "telemetry": {
+    "collector": "https://otel-collector.kontor-platform.svc:4318",
+    "trace_ratio": 1,
+    "log_level": "info"
+  },
+  "database": {
+    "poolers": {
+      "incoming_payments": "incoming-payments-pgbouncer.kontor-platform.svc:5432"
+    }
+  },
+  "broker": {
+    "bootstrap": "kontor-kafka-bootstrap.kontor-platform.svc:9093"
+  },
+  "oidc": [
+    {
+      "name": "staff",
+      "type": "standard",
+      "issuer": "https://keycloak.kontor-platform.svc:8443/realms/kontor",
+      "audience": "kontor",
+      "acr": "two-factor",
+      "tenants": ["bank-a", "bank-b"],
+      "role_claim": "groups",
+      "roles": {
+        "operator": "/operators"
+      }
+    }
+  ],
+  "crypto": {
+    "person_token": ["ES384"],
+    "key_exchange": ["SecP384r1MLKEM1024"],
+    "service_certificate": "ECDSA-P384",
+    "exceptions": [
+      {
+        "server": "otel-collector.kontor-platform.svc",
+        "key_exchange": "X25519MLKEM768",
+        "reason": "The collector cannot negotiate SecP384r1MLKEM1024."
+      },
+      {
+        "client": "kubelet",
+        "key_exchange": "X25519MLKEM768",
+        "reason": "The kubelet cannot offer SecP384r1MLKEM1024."
+      },
+      {
+        "server": "jaeger.kontor-platform.svc",
+        "key_exchange": "X25519MLKEM768",
+        "reason": "The programs of check-runtime-telemetry, check-runtime-db and check-runtime-outbox read their spans from Jaeger, which a service never does."
+      }
+    ]
+  }
+}

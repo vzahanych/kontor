@@ -1,0 +1,12 @@
+# Clones of other projects for comparison.
+/compatitors/
+
+# Saved pages and documents of other authors.
+/docs/*.pdf
+/docs/*.html
+/docs/*_files/
+
+# Programs that go build leaves in their folder.
+/deploy/db/db
+/deploy/identity/identity
+/deploy/telemetry/telemetry

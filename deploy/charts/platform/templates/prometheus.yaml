@@ -1,0 +1,131 @@
+{{- $ns := .Release.Namespace -}}
+{{ include "platform.certificate" (dict
+  "name" "prometheus-server"
+  "usage" "server"
+  "commonName" (printf "prometheus.%s.svc" $ns)
+  "dnsNames" (include "platform.serviceNames" (dict "name" "prometheus" "namespace" $ns) | fromYamlArray)) }}
+---
+{{ include "platform.certificate" (dict
+  "name" "prometheus-probe"
+  "usage" "client"
+  "commonName" "prometheus") }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+data:
+  # The samples of one series can arrive through different replicas of the
+  # collector and therefore out of order.
+  prometheus.yml: |
+    storage:
+      tsdb:
+        out_of_order_time_window: 30m
+  # The web configuration of Prometheus knows no hybrid key exchange group by
+  # name, so the groups are left to the Go TLS library.
+  web.yml: |
+    tls_server_config:
+      cert_file: /tls/server/tls.crt
+      key_file: /tls/server/tls.key
+      client_auth_type: RequireAndVerifyClientCert
+      client_ca_file: /tls/server/ca.crt
+      min_version: TLS13
+  # Prometheus has one listener, which demands a client certificate, so the
+  # readiness probe runs inside the pod with a certificate of its own.
+  probe.yml: |
+    tls_config:
+      ca_file: /tls/probe/ca.crt
+      cert_file: /tls/probe/tls.crt
+      key_file: /tls/probe/tls.key
+      server_name: prometheus.{{ $ns }}.svc
+      min_version: TLS13
+---
+# One instance, because the collector sends to one address and a second
+# instance would hold a different part of the samples.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: prometheus
+spec:
+  serviceName: prometheus
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: prometheus
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prometheus
+          image: {{ .Values.telemetry.prometheus.image }}
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --web.config.file=/etc/prometheus/web.yml
+            - --web.enable-otlp-receiver
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time={{ .Values.telemetry.prometheus.retention }}
+          ports:
+            - name: https
+              containerPort: 9090
+          readinessProbe:
+            exec:
+              command:
+                - promtool
+                - check
+                - ready
+                - --url=https://localhost:9090
+                - --http.config.file=/etc/prometheus/probe.yml
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: data
+              mountPath: /prometheus
+            - name: server-tls
+              mountPath: /tls/server
+            - name: probe-tls
+              mountPath: /tls/probe
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus
+        - name: server-tls
+          secret:
+            secretName: prometheus-server-tls
+        - name: probe-tls
+          secret:
+            secretName: prometheus-probe-tls
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.telemetry.prometheus.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+spec:
+  selector:
+    app.kubernetes.io/name: prometheus
+  ports:
+    - name: https
+      port: 9090
+      targetPort: https

@@ -1,0 +1,149 @@
+{{- define "platform.jaegerConfig" -}}
+{{- $listener := dict "root" . "dir" "/tls/server" "ca" "client_ca_file" -}}
+{{- $health := dict "root" . "dir" "/tls/server" -}}
+service:
+  extensions: [healthcheckv2, jaeger_storage, jaeger_query]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [jaeger_storage_exporter]
+extensions:
+  # The kubelet probes this listener and has no certificate.
+  healthcheckv2:
+    use_v2: true
+    http:
+      endpoint: 0.0.0.0:13133
+      tls:
+        {{- include "platform.telemetryTLS" $health | nindent 8 }}
+  jaeger_storage:
+    backends:
+      main:
+        badger:
+          directories:
+            keys: /badger/keys
+            values: /badger/values
+          ephemeral: false
+          ttl:
+            spans: {{ .Values.telemetry.jaeger.retention }}
+  jaeger_query:
+    # Jaeger would send traces of its own queries to a local address
+    # where nothing listens.
+    enable_tracing: false
+    storage:
+      traces: main
+    http:
+      endpoint: 0.0.0.0:16686
+      tls:
+        {{- include "platform.telemetryTLS" $listener | nindent 8 }}
+    grpc:
+      endpoint: 0.0.0.0:16685
+      tls:
+        {{- include "platform.telemetryTLS" $listener | nindent 8 }}
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        tls:
+          {{- include "platform.telemetryTLS" $listener | nindent 10 }}
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: main
+{{- end }}
+{{- $ns := .Release.Namespace -}}
+{{ include "platform.certificate" (dict
+  "name" "jaeger-server"
+  "usage" "server"
+  "commonName" (printf "jaeger.%s.svc" $ns)
+  "dnsNames" (include "platform.serviceNames" (dict "name" "jaeger" "namespace" $ns) | fromYamlArray)) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jaeger
+data:
+  config.yaml: |
+    {{- include "platform.jaegerConfig" . | nindent 4 }}
+---
+# One instance, because the Badger store is a folder on one volume.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: jaeger
+spec:
+  serviceName: jaeger
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: jaeger
+  template:
+    metadata:
+      annotations:
+        {{- include "platform.configChecksum" (dict "root" . "template" "platform.jaegerConfig") | nindent 8 }}
+      labels:
+        app.kubernetes.io/name: jaeger
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: jaeger
+          image: {{ .Values.telemetry.jaeger.image }}
+          args: [--config=/etc/jaeger/config.yaml]
+          ports:
+            - name: otlp
+              containerPort: 4318
+            - name: query
+              containerPort: 16686
+            - name: health
+              containerPort: 13133
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: health
+              scheme: HTTPS
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/jaeger
+            - name: data
+              mountPath: /badger
+            - name: server-tls
+              mountPath: /tls/server
+      volumes:
+        - name: config
+          configMap:
+            name: jaeger
+        - name: server-tls
+          secret:
+            secretName: jaeger-server-tls
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.telemetry.jaeger.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+spec:
+  selector:
+    app.kubernetes.io/name: jaeger
+  ports:
+    - name: otlp
+      port: 4318
+      targetPort: otlp
+    - name: query
+      port: 16686
+      targetPort: query

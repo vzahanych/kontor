@@ -1,0 +1,82 @@
+# The key exchange group of every TLS connection, in the spelling of OpenSSL
+# and of the JDK.
+keyExchangeGroup: SecP384r1MLKEM1024
+
+postgresql:
+  image: ghcr.io/cloudnative-pg/postgresql:18.7-202612140810-minimal-trixie
+  instances: 3
+  storage: 20Gi
+  # Each database gets the roles <name>_owner and <name>_app and a PgBouncer
+  # named after the pooler certificate. The owner role is reached with the
+  # migration certificate, the application role only through the pooler, which
+  # accepts the service certificate.
+  databases:
+    - name: incoming_payments
+      service: incoming-payments
+      pooler: incoming-payments-pgbouncer
+      migration: incoming-payments-migration
+
+pgbouncer:
+  image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1-202611251233-trixie
+  replicas: 2
+
+kafka:
+  version: 4.4.0
+  replicas: 3
+  storage: 20Gi
+  # An audit topic has one partition, which keeps the batches of a tenant in
+  # their order, and it has no time limit.
+  topics:
+    - name: incomingpayments.v1
+      partitions: 12
+    - name: kontor.audit.incoming-payments
+      partitions: 1
+      config:
+        retention.ms: -1
+  # A user is named after its certificate. It may write to its own topics and
+  # read the topics it lists.
+  users:
+    - name: incoming-payments
+      writes: [incomingpayments.v1, kontor.audit.incoming-payments]
+      reads: [gateway.v1, screening.v1, booking.v1, kontor.audit.incoming-payments]
+
+registry:
+  image: quay.io/apicurio/apicurio-registry:3.4.1
+  replicas: 2
+
+# The OIDC provider of an environment whose institution brings none. Set
+# enabled to false where every provider belongs to the institution.
+keycloak:
+  enabled: true
+  image: quay.io/keycloak/keycloak:26.8.3-0
+  # The JDK that Keycloak runs on in place of the one of its image. The digest
+  # names one build, because the tag moves with every rebuild.
+  jdkImage: registry.access.redhat.com/ubi9/openjdk-25-runtime:1.24@sha256:ae20c60e248b8466217a438a910881a627bf6f67f762e4875586a10a01b9b66b
+  replicas: 2
+  # The connections of one Keycloak pod to PostgreSQL.
+  pool: 20
+
+# Services send metrics and traces to the collector, and an agent on every node
+# sends it the logs of all containers. The collector passes metrics to
+# Prometheus, traces to Jaeger and logs to Loki.
+telemetry:
+  # The collector, the agent and Jaeger cannot negotiate keyExchangeGroup and
+  # use this group in its place.
+  keyExchangeGroup: X25519MLKEM768
+  collector:
+    image: docker.io/otel/opentelemetry-collector:0.167.0
+    replicas: 2
+  agent:
+    image: docker.io/otel/opentelemetry-collector-k8s:0.167.0
+  prometheus:
+    image: docker.io/prom/prometheus:v3.13.7
+    retention: 30d
+    storage: 50Gi
+  jaeger:
+    image: docker.io/jaegertracing/jaeger:2.23.0
+    retention: 168h
+    storage: 20Gi
+  loki:
+    image: docker.io/grafana/loki:3.7.11
+    retention: 30d
+    storage: 50Gi

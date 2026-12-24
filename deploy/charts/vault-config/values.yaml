@@ -1,0 +1,3 @@
+# true for the first installation, when Vault has no PKI engine yet. Vault then
+# starts with a self-signed certificate, and the issuers are left out.
+bootstrap: false

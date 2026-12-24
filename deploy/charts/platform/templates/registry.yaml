@@ -1,0 +1,144 @@
+{{- $ns := .Release.Namespace -}}
+{{ include "platform.certificate" (dict
+  "name" "apicurio-registry-server"
+  "usage" "server"
+  "commonName" (printf "apicurio-registry.%s.svc" $ns)
+  "dnsNames" (include "platform.serviceNames" (dict "name" "apicurio-registry" "namespace" $ns) | fromYamlArray)) }}
+---
+{{ include "platform.certificate" (dict
+  "name" "apicurio-registry-kafka"
+  "usage" "client"
+  "commonName" "apicurio-registry"
+  "combinedPEM" true) }}
+---
+# The registry keeps its content and its change events in Kafka topics that it
+# creates itself.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: apicurio-registry
+  labels:
+    strimzi.io/cluster: kontor
+spec:
+  authentication:
+    type: tls-external
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: kafkasql-
+          patternType: prefix
+        operations: [All]
+      - resource:
+          type: topic
+          name: registry-events
+        operations: [All]
+      - resource:
+          type: group
+          name: apicurio-
+          patternType: prefix
+        operations: [All]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: apicurio-registry
+data:
+  application.properties: |
+    quarkus.http.insecure-requests=disabled
+    quarkus.http.ssl-port=8443
+    quarkus.http.ssl.protocols=TLSv1.3
+    quarkus.http.ssl.certificate.files=/tls/server/tls.crt
+    quarkus.http.ssl.certificate.key-files=/tls/server/tls.key
+    quarkus.management.ssl.protocols=TLSv1.3
+    quarkus.management.ssl.certificate.files=/tls/server/tls.crt
+    quarkus.management.ssl.certificate.key-files=/tls/server/tls.key
+    apicurio.storage.kind=kafkasql
+    apicurio.kafkasql.bootstrap.servers=kontor-kafka-bootstrap.{{ $ns }}.svc:9093
+    # The registry's own TLS settings take a store only together with a
+    # password, which a PEM file does not have, so the stores are passed to
+    # the Kafka clients directly.
+    apicurio.kafka.common.security.protocol=SSL
+    apicurio.kafka.common.ssl.enabled.protocols=TLSv1.3
+    apicurio.kafka.common.ssl.keystore.type=PEM
+    apicurio.kafka.common.ssl.keystore.location=/tls/kafka/tls-combined.pem
+    apicurio.kafka.common.ssl.truststore.type=PEM
+    apicurio.kafka.common.ssl.truststore.location=/tls/kafka/ca.crt
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: apicurio-registry
+spec:
+  replicas: {{ .Values.registry.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: apicurio-registry
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: apicurio-registry
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: registry
+          image: {{ .Values.registry.image }}
+          env:
+            # The JDK 21 of the image does not know the hybrid group.
+            - name: JAVA_OPTS_APPEND
+              value: -Djdk.tls.namedGroups=secp384r1
+            - name: QUARKUS_CONFIG_LOCATIONS
+              value: /etc/registry/application.properties
+          ports:
+            - name: https
+              containerPort: 8443
+            - name: management
+              containerPort: 9000
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: management
+              scheme: HTTPS
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: management
+              scheme: HTTPS
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/registry
+            - name: server-tls
+              mountPath: /tls/server
+            - name: kafka-tls
+              mountPath: /tls/kafka
+      volumes:
+        - name: config
+          configMap:
+            name: apicurio-registry
+        - name: server-tls
+          secret:
+            secretName: apicurio-registry-server-tls
+        - name: kafka-tls
+          secret:
+            secretName: apicurio-registry-kafka-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apicurio-registry
+spec:
+  selector:
+    app.kubernetes.io/name: apicurio-registry
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https

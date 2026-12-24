@@ -1,0 +1,246 @@
+{{- define "platform.keycloakPooler" -}}
+[databases]
+keycloak = host=postgresql-rw.{{ .Release.Namespace }}.svc port=5432
+
+[pgbouncer]
+listen_addr = 127.0.0.1
+listen_port = 5432
+unix_socket_dir =
+pool_mode = session
+default_pool_size = {{ .Values.keycloak.pool }}
+ignore_startup_parameters = extra_float_digits
+
+auth_type = trust
+auth_file = /etc/pgbouncer/userlist.txt
+
+{{ include "platform.poolerServerTLS" . }}
+{{- end }}
+{{- if .Values.keycloak.enabled }}
+{{- $ns := .Release.Namespace -}}
+{{ include "platform.certificate" (dict
+  "name" "keycloak-server"
+  "usage" "server"
+  "commonName" (printf "keycloak.%s.svc" $ns)
+  "dnsNames" (include "platform.serviceNames" (dict "name" "keycloak" "namespace" $ns) | fromYamlArray)) }}
+---
+{{ include "platform.certificate" (dict
+  "name" "keycloak-pgbouncer"
+  "usage" "client"
+  "commonName" "keycloak-pgbouncer") }}
+---
+# Keycloak changes its schema itself when its version changes, so its one
+# role owns the database.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: keycloak
+spec:
+  cluster:
+    name: postgresql
+  name: keycloak
+  login: true
+  password:
+    mode: setNull
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: keycloak
+spec:
+  cluster:
+    name: postgresql
+  name: keycloak
+  owner: keycloak
+  permissions:
+    connect:
+      - name: public
+        type: revoke
+---
+# This PgBouncer runs in the Keycloak pod and opens the connection to
+# PostgreSQL in its place, with the certificate and the key exchange group
+# that PostgreSQL demands. It listens on the loopback address
+# only, so it accepts its one client without a login. Keycloak keeps session
+# state on a connection, and its JDBC driver sends extra_float_digits at the
+# start of one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-pgbouncer
+data:
+  pgbouncer.ini: |
+    {{- include "platform.keycloakPooler" . | nindent 4 }}
+  userlist.txt: |
+    "keycloak" ""
+---
+# Keycloak imports the realm at its first start and leaves an existing realm
+# as it is.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+data:
+{{ (.Files.Glob "files/kontor-realm.json").AsConfig | indent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+spec:
+  replicas: {{ .Values.keycloak.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  template:
+    metadata:
+      annotations:
+        {{- include "platform.configChecksum" (dict "root" . "template" "platform.keycloakPooler") | nindent 8 }}
+      labels:
+        app.kubernetes.io/name: keycloak
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The JDK 21 of the Keycloak image does not know the hybrid group. The
+        # copy follows the links of the image, which lead out of the folder of
+        # the JDK.
+        - name: jdk
+          image: {{ .Values.keycloak.jdkImage }}
+          command: [cp, -rL, /usr/lib/jvm/jre/., /jdk/]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: jdk
+              mountPath: /jdk
+        # The restart policy keeps this container running beside Keycloak and
+        # starts it first.
+        - name: pgbouncer
+          image: {{ .Values.pgbouncer.image }}
+          restartPolicy: Always
+          env:
+            - name: OPENSSL_CONF
+              value: /etc/openssl/openssl.cnf
+          securityContext:
+            runAsUser: 998
+            runAsGroup: 996
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: pooler
+              mountPath: /etc/pgbouncer
+            - name: openssl
+              mountPath: /etc/openssl
+            - name: pooler-tls
+              mountPath: /tls/client
+      containers:
+        - name: keycloak
+          image: {{ .Values.keycloak.image }}
+          args: [start, --import-realm]
+          env:
+            - name: KC_DB
+              value: postgres
+            - name: KC_DB_URL
+              value: jdbc:postgresql://127.0.0.1:5432/keycloak?sslmode=disable
+            - name: KC_DB_USERNAME
+              value: keycloak
+            - name: KC_DB_POOL_MAX_SIZE
+              value: {{ .Values.keycloak.pool | quote }}
+            - name: KC_HOSTNAME
+              value: https://keycloak.{{ $ns }}.svc:8443
+            - name: KC_HTTPS_CERTIFICATE_FILE
+              value: /tls/server/tls.crt
+            - name: KC_HTTPS_CERTIFICATE_KEY_FILE
+              value: /tls/server/tls.key
+            - name: KC_HTTPS_PROTOCOLS
+              value: TLSv1.3
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            # Keycloak creates this administrator when it finds none.
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-admin
+                  key: username
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-admin
+                  key: password
+            - name: JAVA_HOME
+              value: /opt/jdk
+            # P-384 is for browsers and for the probes of the kubelet, which do
+            # not offer the hybrid group.
+            - name: JAVA_OPTS_APPEND
+              value: -Djdk.tls.namedGroups={{ .Values.keyExchangeGroup }},secp384r1
+          ports:
+            - name: https
+              containerPort: 8443
+            - name: management
+              containerPort: 9000
+          startupProbe:
+            httpGet:
+              path: /health/started
+              port: management
+              scheme: HTTPS
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: management
+              scheme: HTTPS
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: management
+              scheme: HTTPS
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: jdk
+              mountPath: /opt/jdk
+              readOnly: true
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+            - name: server-tls
+              mountPath: /tls/server
+      volumes:
+        - name: jdk
+          emptyDir: {}
+        - name: pooler
+          configMap:
+            name: keycloak-pgbouncer
+        - name: openssl
+          configMap:
+            name: openssl
+        - name: realm
+          configMap:
+            name: keycloak-realm
+        - name: pooler-tls
+          secret:
+            secretName: keycloak-pgbouncer-tls
+        - name: server-tls
+          secret:
+            secretName: keycloak-server-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+spec:
+  selector:
+    app.kubernetes.io/name: keycloak
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+{{- end }}

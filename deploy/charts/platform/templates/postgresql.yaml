@@ -1,0 +1,110 @@
+{{- $ns := .Release.Namespace -}}
+{{ include "platform.certificate" (dict
+  "name" "postgresql-server"
+  "usage" "server"
+  "commonName" (printf "postgresql-rw.%s.svc" $ns)
+  "dnsNames" (list
+    (printf "postgresql-rw.%s.svc" $ns)
+    (printf "postgresql-rw.%s.svc.cluster.local" $ns)
+    (printf "postgresql-ro.%s.svc" $ns)
+    (printf "postgresql-r.%s.svc" $ns))
+  "labels" (dict "cnpg.io/reload" "")) }}
+---
+{{ include "platform.certificate" (dict
+  "name" "postgresql-replication"
+  "usage" "client"
+  "commonName" "streaming_replica"
+  "labels" (dict "cnpg.io/reload" "")) }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgresql
+spec:
+  instances: {{ .Values.postgresql.instances }}
+  imageName: {{ .Values.postgresql.image }}
+  storage:
+    size: {{ .Values.postgresql.storage }}
+  certificates:
+    serverTLSSecret: postgresql-server-tls
+    serverCASecret: postgresql-server-tls
+    replicationTLSSecret: postgresql-replication-tls
+    clientCASecret: postgresql-replication-tls
+  # libpq inside the instance pods connects to the primary for replication.
+  env:
+    - name: OPENSSL_CONF
+      value: /projected/openssl.cnf
+  projectedVolumeTemplate:
+    sources:
+      - configMap:
+          name: openssl
+  postgresql:
+    parameters:
+      ssl_groups: {{ .Values.keyExchangeGroup }}
+      ssl_tls13_ciphers: TLS_AES_256_GCM_SHA384
+    # A certificate reaches only the roles that its map names, and the last
+    # rule refuses every login that no earlier rule matched, which leaves no
+    # rule for a password.
+    pg_hba:
+      {{- range .Values.postgresql.databases }}
+      - hostssl {{ .name }} {{ .name }}_app,{{ .name }}_owner all cert map={{ .name }}
+      {{- end }}
+      {{- if .Values.keycloak.enabled }}
+      - hostssl keycloak keycloak all cert map=keycloak
+      {{- end }}
+      - host all all all reject
+    pg_ident:
+      {{- range .Values.postgresql.databases }}
+      - {{ .name }} {{ .pooler }} {{ .name }}_app
+      - {{ .name }} {{ .migration }} {{ .name }}_owner
+      {{- end }}
+      {{- if .Values.keycloak.enabled }}
+      - keycloak keycloak-pgbouncer keycloak
+      {{- end }}
+---
+# CloudNativePG creates the database app with an owner of the same name and
+# a generated password at initialisation. Nothing uses them, so the role
+# loses the password and may not log in.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: app
+spec:
+  cluster:
+    name: postgresql
+  name: app
+  login: false
+  password:
+    mode: setNull
+{{- range $db := .Values.postgresql.databases }}
+{{- $resource := $db.name | replace "_" "-" }}
+{{- range $suffix := list "owner" "app" }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: {{ $resource }}-{{ $suffix }}
+spec:
+  cluster:
+    name: postgresql
+  name: {{ $db.name }}_{{ $suffix }}
+  login: true
+  password:
+    mode: setNull
+{{- end }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: {{ $resource }}
+spec:
+  cluster:
+    name: postgresql
+  name: {{ $db.name }}
+  owner: {{ $db.name }}_owner
+  permissions:
+    connect:
+      - name: public
+        type: revoke
+      - name: {{ $db.name }}_app
+{{- end }}

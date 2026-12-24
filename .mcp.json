@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "gopls": {
+      "command": "gopls",
+      "args": ["mcp"]
+    },
+    "react": {
+      "command": "react-mcp-server"
+    },
+    "next-devtools": {
+      "command": "npx",
+      "args": ["-y", "next-devtools-mcp@0.4.2"],
+      "env": {
+        "NEXT_TELEMETRY_DISABLED": "1"
+      }
+    },
+    "postgres-docs": {
+      "type": "http",
+      "url": "https://mcp.tigerdata.com/docs?disable_mcp_skills=1"
+    },
+    "kubernetes": {
+      "command": "npx",
+      "args": ["-y", "kubernetes-mcp-server@0.2.0", "--config", ".kubernetes-mcp-server.toml"]
+    }
+  }
+}

@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package incomingpayments.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "payment/v1/payment.proto";
+
+service IncomingPaymentsService {
+  rpc GetIncomingPayment(GetIncomingPaymentRequest) returns (GetIncomingPaymentResponse);
+  // Returns the payments in one status, beginning with the one that has been in
+  // it for the longest time.
+  rpc ListIncomingPayments(ListIncomingPaymentsRequest) returns (ListIncomingPaymentsResponse);
+}
+
+message GetIncomingPaymentRequest {
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message GetIncomingPaymentResponse {
+  IncomingPaymentSummary summary = 1 [(buf.validate.field).required = true];
+  payment.v1.Payment payment = 2 [(buf.validate.field).required = true];
+  // Set when the credit was rejected, and kept after the return.
+  payment.v1.CreditRejectionReason rejection_reason = 3 [(buf.validate.field).enum.defined_only = true];
+}
+
+message ListIncomingPaymentsRequest {
+  IncomingPaymentStatus status = 1 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  // The server returns 50 payments when the value is 0.
+  int32 page_size = 2 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 200
+  }];
+  // The next_page_token of the previous response, and empty for the first page.
+  string page_token = 3 [(buf.validate.field).string.max_len = 256];
+}
+
+message ListIncomingPaymentsResponse {
+  repeated IncomingPaymentSummary payments = 1 [(buf.validate.field).repeated.max_items = 200];
+  // Empty on the last page.
+  string next_page_token = 2 [(buf.validate.field).string.max_len = 256];
+}
+
+// IncomingPaymentSummary holds no classified field, so a list discloses no
+// personal data.
+message IncomingPaymentSummary {
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  IncomingPaymentStatus status = 2 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  google.protobuf.Timestamp received_at = 3 [(buf.validate.field).required = true];
+  google.protobuf.Timestamp status_changed_at = 4 [(buf.validate.field).required = true];
+  // The payment has waited too long in its current status.
+  bool overdue = 5;
+}
+
+enum IncomingPaymentStatus {
+  INCOMING_PAYMENT_STATUS_UNSPECIFIED = 0;
+  INCOMING_PAYMENT_STATUS_RECEIVED = 1;
+  INCOMING_PAYMENT_STATUS_IN_REVIEW = 2;
+  INCOMING_PAYMENT_STATUS_CLEARED = 3;
+  INCOMING_PAYMENT_STATUS_BLOCKED = 4;
+  INCOMING_PAYMENT_STATUS_CREDITED = 5;
+  INCOMING_PAYMENT_STATUS_CREDIT_REJECTED = 6;
+  INCOMING_PAYMENT_STATUS_RETURNED = 7;
+}

@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package incomingpayments.state;
+
+import "google/protobuf/timestamp.proto";
+import "payment/v1/payment.proto";
+
+message Payment {
+  string payment_id = 1;
+  // One of received, in_review, cleared, blocked, credited, credit_rejected and
+  // returned.
+  string status = 2;
+  payment.v1.Payment payment = 3;
+  google.protobuf.Timestamp received_at = 4;
+  google.protobuf.Timestamp status_changed_at = 5;
+  bool overdue = 6;
+  payment.v1.CreditRejectionReason rejection_reason = 7;
+}

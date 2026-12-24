@@ -1,0 +1,98 @@
+syntax = "proto3";
+
+package incomingpayments.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "kontor/v1/options.proto";
+import "payment/v1/payment.proto";
+
+// IncomingPaymentReceived carries the whole payment. The later events of a
+// payment name it by its payment_id alone.
+message IncomingPaymentReceived {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  payment.v1.Payment payment = 2 [(buf.validate.field).required = true];
+  google.protobuf.Timestamp received_at = 3 [(buf.validate.field).required = true];
+}
+
+message IncomingPaymentReviewRequested {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string screening_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp requested_at = 3 [(buf.validate.field).required = true];
+}
+
+message IncomingPaymentCleared {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string screening_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp cleared_at = 3 [(buf.validate.field).required = true];
+}
+
+// IncomingPaymentBlocked states that the payment may neither be credited nor
+// returned.
+message IncomingPaymentBlocked {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string screening_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp blocked_at = 3 [(buf.validate.field).required = true];
+}
+
+message IncomingPaymentCredited {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string booking_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp credited_at = 3 [(buf.validate.field).required = true];
+}
+
+// IncomingPaymentCreditRejected asks for the return of the payment.
+message IncomingPaymentCreditRejected {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  payment.v1.CreditRejectionReason reason = 2 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  google.protobuf.Timestamp rejected_at = 3 [(buf.validate.field).required = true];
+}
+
+message IncomingPaymentReturned {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string return_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp returned_at = 3 [(buf.validate.field).required = true];
+}
+
+// IncomingPaymentOverdue is published once for each status in which a payment
+// has waited too long. The status is the one that the event before it states.
+message IncomingPaymentOverdue {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  // The time of the change to the current status.
+  google.protobuf.Timestamp waiting_since = 2 [(buf.validate.field).required = true];
+  google.protobuf.Timestamp detected_at = 3 [(buf.validate.field).required = true];
+}

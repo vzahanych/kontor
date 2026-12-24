@@ -1,0 +1,137 @@
+{{- $ns := .Release.Namespace -}}
+{{- $replicas := int .Values.kafka.replicas -}}
+{{- $topicReplicas := min $replicas 3 -}}
+{{- $minInSync := max (sub $topicReplicas 1) 1 -}}
+{{ include "platform.certificate" (dict
+  "name" "kafka-listener"
+  "usage" "server"
+  "commonName" (printf "kontor-kafka-bootstrap.%s.svc" $ns)
+  "dnsNames" (list
+    (printf "kontor-kafka-bootstrap.%s.svc" $ns)
+    (printf "kontor-kafka-bootstrap.%s.svc.cluster.local" $ns)
+    (printf "*.kontor-kafka-brokers.%s.svc" $ns)
+    (printf "*.kontor-kafka-brokers.%s.svc.cluster.local" $ns))) }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: node
+  labels:
+    strimzi.io/cluster: kontor
+spec:
+  replicas: {{ $replicas }}
+  roles: [controller, broker]
+  storage:
+    type: persistent-claim
+    size: {{ .Values.kafka.storage }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: kontor
+spec:
+  kafka:
+    version: {{ .Values.kafka.version }}
+    listeners:
+      # Strimzi's own tls authentication trusts only a CA whose private key
+      # is stored in the cluster. The custom type lets the listener trust the
+      # root CA in Vault instead.
+      - name: tls
+        port: 9093
+        type: internal
+        tls: true
+        authentication:
+          type: custom
+          sasl: false
+          listenerConfig:
+            ssl.client.auth: required
+            ssl.truststore.type: PEM
+            ssl.truststore.location: /mnt/listener-tls/ca.crt
+        configuration:
+          brokerCertChainAndKey:
+            secretName: kafka-listener-tls
+            certificate: tls.crt
+            key: tls.key
+    authorization:
+      type: simple
+    config:
+      auto.create.topics.enable: false
+      unclean.leader.election.enable: false
+      default.replication.factor: {{ $topicReplicas }}
+      min.insync.replicas: {{ $minInSync }}
+      offsets.topic.replication.factor: {{ $topicReplicas }}
+      transaction.state.log.replication.factor: {{ $topicReplicas }}
+      transaction.state.log.min.isr: {{ $minInSync }}
+      ssl.enabled.protocols: TLSv1.3
+      ssl.protocol: TLSv1.3
+      ssl.cipher.suites: TLS_AES_256_GCM_SHA384
+    # secp384r1 stays enabled for the clients that cannot offer the hybrid
+    # group: Apicurio Registry and the Strimzi operators.
+    jvmOptions:
+      javaSystemProperties:
+        - name: jdk.tls.namedGroups
+          value: {{ .Values.keyExchangeGroup }},secp384r1
+    template:
+      pod:
+        volumes:
+          - name: listener-tls
+            secret:
+              secretName: kafka-listener-tls
+              items:
+                - key: ca.crt
+                  path: ca.crt
+      kafkaContainer:
+        volumeMounts:
+          - name: listener-tls
+            mountPath: /mnt/listener-tls
+  entityOperator:
+    topicOperator: {}
+    userOperator: {}
+{{- range .Values.kafka.topics }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: {{ .name }}
+  labels:
+    strimzi.io/cluster: kontor
+spec:
+  partitions: {{ .partitions }}
+  replicas: {{ $topicReplicas }}
+  {{- with .config }}
+  config:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- range .Values.kafka.users }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: {{ .name }}
+  labels:
+    strimzi.io/cluster: kontor
+spec:
+  authentication:
+    type: tls-external
+  authorization:
+    type: simple
+    acls:
+      {{- range .writes }}
+      - resource:
+          type: topic
+          name: {{ . }}
+        operations: [Write, Describe]
+      {{- end }}
+      {{- range .reads }}
+      - resource:
+          type: topic
+          name: {{ . }}
+        operations: [Read, Describe]
+      {{- end }}
+      - resource:
+          type: group
+          name: {{ .name }}
+          patternType: prefix
+        operations: [Read]
+{{- end }}

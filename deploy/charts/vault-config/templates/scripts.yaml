@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-scripts
+  namespace: vault
+data:
+{{ (.Files.Glob "files/*").AsConfig | indent 2 }}

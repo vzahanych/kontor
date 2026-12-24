@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: check
+data:
+  openssl.cnf: |
+    {{- required "opensslConfig is not set" .Values.opensslConfig | nindent 4 }}
+{{ (.Files.Glob "files/*").AsConfig | indent 2 }}
+{{- range $identity := .Values.identities }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $identity.name }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: check-{{ $identity.name }}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $identity.name }}
+      automountServiceAccountToken: false
+      # One user for all containers, because libpq accepts a private key only
+      # from a file that belongs to the user and that nobody else can read.
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: key
+          image: {{ required "images.postgresql is not set" $.Values.images.postgresql }}
+          command: [sh, /check/key.sh]
+          env:
+            - name: IDENTITY
+              value: {{ $identity.name }}
+          volumeMounts:
+            {{- include "check.mounts" . | nindent 12 }}
+        - name: certificate
+          image: {{ required "images.vault is not set" $.Values.images.vault }}
+          command: [sh, /check/certificate.sh]
+          env:
+            - name: IDENTITY
+              value: {{ $identity.name }}
+            - name: VAULT_ADDR
+              value: https://vault.vault.svc:8200
+            - name: VAULT_CACERT
+              value: /ca/ca.crt
+          volumeMounts:
+            - name: token
+              mountPath: /var/run/secrets/vault
+            {{- include "check.mounts" . | nindent 12 }}
+      containers:
+        {{- range $identity.checks }}
+        - name: {{ .script | trimSuffix ".sh" }}
+          image: {{ required (printf "images.%s is not set" .image) (get $.Values.images .image) }}
+          command: [sh, /check/{{ .script }}]
+          volumeMounts:
+            {{- include "check.mounts" . | nindent 12 }}
+            {{- range .migrations }}
+            - name: migrations-{{ . }}
+              mountPath: /migrations/{{ . }}
+            {{- end }}
+        {{- end }}
+      volumes:
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: vault
+                  expirationSeconds: 600
+                  path: token
+        - name: check
+          configMap:
+            name: check
+        - name: ca
+          configMap:
+            name: kontor-ca
+        - name: certificate
+          emptyDir:
+            medium: Memory
+        {{- range $identity.checks }}
+        {{- range .migrations }}
+        # check.sh creates it from the folder of the service.
+        - name: migrations-{{ . }}
+          configMap:
+            name: check-migrations-{{ . }}
+        {{- end }}
+        {{- end }}
+{{- end }}

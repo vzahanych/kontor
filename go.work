@@ -1,0 +1,22 @@
+go 1.27.5
+
+use (
+	./command
+	./deploy/audit
+	./deploy/db
+	./deploy/events
+	./deploy/eventstore
+	./deploy/fieldcrypt
+	./deploy/identity
+	./deploy/inbox
+	./deploy/jobs
+	./deploy/kex
+	./deploy/login
+	./deploy/oidc
+	./deploy/outbox
+	./deploy/report
+	./deploy/service
+	./deploy/telemetry
+	./reference
+	./runtime
+)

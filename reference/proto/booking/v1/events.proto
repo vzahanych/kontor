@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package booking.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "kontor/v1/options.proto";
+import "payment/v1/payment.proto";
+
+// CreditBooked is published when a payment was credited to the account of the
+// creditor.
+message CreditBooked {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string booking_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp booked_at = 3 [(buf.validate.field).required = true];
+}
+
+// CreditRejected is published when a payment cannot be credited.
+message CreditRejected {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  payment.v1.CreditRejectionReason reason = 2 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  google.protobuf.Timestamp rejected_at = 3 [(buf.validate.field).required = true];
+}

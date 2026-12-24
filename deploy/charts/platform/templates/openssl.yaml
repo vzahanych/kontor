@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openssl
+data:
+  # PgBouncer and libpq have no setting for the key exchange group, so the
+  # group is the default of every TLS context that OpenSSL creates.
+  openssl.cnf: |
+    openssl_conf = openssl_init
+
+    [openssl_init]
+    ssl_conf = ssl_configuration
+
+    [ssl_configuration]
+    system_default = tls_defaults
+
+    [tls_defaults]
+    MinProtocol = TLSv1.3
+    Groups = {{ .Values.keyExchangeGroup }}

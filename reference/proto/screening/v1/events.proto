@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package screening.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "kontor/v1/options.proto";
+
+// ManualReviewRequested is published when a person has to decide whether a
+// payment may be credited.
+message ManualReviewRequested {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string screening_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp requested_at = 3 [(buf.validate.field).required = true];
+}
+
+// ScreeningCleared is published when a payment may be credited.
+message ScreeningCleared {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string screening_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp cleared_at = 3 [(buf.validate.field).required = true];
+}
+
+// ScreeningBlocked is published when a payment may neither be credited nor
+// returned. The event carries no reason, because the reason is confidential
+// and stays with the screening.
+message ScreeningBlocked {
+  option (kontor.v1.key) = "payment_id";
+
+  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string screening_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 64
+  }];
+  google.protobuf.Timestamp blocked_at = 3 [(buf.validate.field).required = true];
+}

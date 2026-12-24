@@ -1,0 +1,5 @@
+apiVersion: kontor/v1
+service: screening
+contracts:
+  publishes: [proto/screening/v1/events.proto]
+  consumes: [incomingpayments.v1.IncomingPaymentReceived]

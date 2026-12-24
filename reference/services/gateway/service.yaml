@@ -1,0 +1,6 @@
+apiVersion: kontor/v1
+service: gateway
+contracts:
+  publishes: [proto/gateway/v1/events.proto]
+  consumes: [incomingpayments.v1.IncomingPaymentCreditRejected]
+  calls: [incomingpayments.v1.IncomingPaymentsService.GetIncomingPayment]

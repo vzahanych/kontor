@@ -1,0 +1,5 @@
+apiVersion: v2
+name: vault-config
+description: Vault's server certificate, the scripts that configure Vault, and the cert-manager issuers backed by Vault's PKI engine
+type: application
+version: 0.1.0

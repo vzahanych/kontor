@@ -1,0 +1,31 @@
+{{- if .Values.bootstrap }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: vault-bootstrap
+  namespace: vault
+spec:
+  selfSigned: {}
+{{- else }}
+{{- range $role := list "platform-server" "platform-client" }}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: vault-{{ $role }}
+spec:
+  vault:
+    server: https://vault.vault.svc:8200
+    path: pki/sign/{{ $role }}
+    caBundleSecretRef:
+      name: kontor-ca
+      key: ca.crt
+    auth:
+      kubernetes:
+        role: cert-manager
+        mountPath: /v1/auth/kubernetes
+        serviceAccountRef:
+          name: vault-issuer
+          audiences: [vault]
+{{- end }}
+{{- end }}

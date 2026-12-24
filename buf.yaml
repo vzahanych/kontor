@@ -1,0 +1,14 @@
+version: v2
+modules:
+  - path: proto
+  - path: reference/proto
+  # The state messages of the services, which are not contracts and therefore
+  # have no version.
+  - path: reference/services
+    lint:
+      use: [STANDARD]
+      except: [PACKAGE_DIRECTORY_MATCH, PACKAGE_VERSION_SUFFIX]
+deps:
+  - buf.build/bufbuild/protovalidate
+lint:
+  use: [STANDARD]

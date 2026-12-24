@@ -1,0 +1,7 @@
+version: v2
+plugins:
+  - local: [go, run, google.golang.org/protobuf/cmd/protoc-gen-go]
+    out: .
+    opt:
+      - module=kontor/runtime
+      - Mkontor/v1/options.proto=kontor/runtime/contract;contract

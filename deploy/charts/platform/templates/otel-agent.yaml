@@ -1,0 +1,110 @@
+{{- define "platform.agentConfig" -}}
+{{- $ns := .Release.Namespace -}}
+{{- $client := dict "root" . "dir" "/tls/client" "ca" "ca_file" -}}
+receivers:
+  file_log:
+    include: [/var/log/pods/*/*/*.log]
+    # The agent logs a failed send. If it read its own log, it would send that
+    # message as well and report the next failure.
+    exclude: [/var/log/pods/{{ $ns }}_otel-agent-*/*/*.log]
+    start_at: beginning
+    include_file_path: true
+    storage: file_storage
+    operators:
+      # Splits a line of the container runtime into time, stream and message,
+      # and takes namespace, pod and container from the path of the file.
+      - type: container
+extensions:
+  # Keeps the read position of every file, so a restarted agent continues
+  # where it stopped.
+  file_storage:
+    directory: /var/lib/otel-agent
+exporters:
+  otlp_http:
+    endpoint: https://otel-collector.{{ $ns }}.svc:4318
+    tls:
+      {{- include "platform.telemetryTLS" $client | nindent 6 }}
+service:
+  extensions: [file_storage]
+  pipelines:
+    logs:
+      receivers: [file_log]
+      exporters: [otlp_http]
+{{- end }}
+{{ include "platform.certificate" (dict
+  "name" "otel-agent-client"
+  "usage" "client"
+  "commonName" "otel-agent") }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-agent
+data:
+  config.yaml: |
+    {{- include "platform.agentConfig" . | nindent 4 }}
+---
+# One pod on every node, which reads the log files that the container runtime
+# writes there. The agent opens no port.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-agent
+  template:
+    metadata:
+      annotations:
+        {{- include "platform.configChecksum" (dict "root" . "template" "platform.agentConfig") | nindent 8 }}
+      labels:
+        app.kubernetes.io/name: otel-agent
+    spec:
+      automountServiceAccountToken: false
+      # A node with a taint has logs as well.
+      tolerations:
+        - operator: Exists
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: {{ .Values.telemetry.agent.image }}
+          args: [--config=/etc/otelcol/config.yaml]
+          env:
+            # As in the collector.
+            - name: GODEBUG
+              value: tlskex=pq
+          securityContext:
+            # The log files of a node belong to root, and only their owner
+            # may read them.
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otelcol
+            - name: logs
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: state
+              mountPath: /var/lib/otel-agent
+            - name: client-tls
+              mountPath: /tls/client
+      volumes:
+        - name: config
+          configMap:
+            name: otel-agent
+        - name: logs
+          hostPath:
+            path: /var/log/pods
+        - name: state
+          hostPath:
+            path: /var/lib/otel-agent
+            type: DirectoryOrCreate
+        - name: client-tls
+          secret:
+            secretName: otel-agent-client-tls

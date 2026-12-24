@@ -1,0 +1,5 @@
+apiVersion: kontor/v1
+service: booking
+contracts:
+  publishes: [proto/booking/v1/events.proto]
+  consumes: [incomingpayments.v1.IncomingPaymentCleared]

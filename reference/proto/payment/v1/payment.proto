@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package payment.v1;
+
+import "buf/validate/validate.proto";
+import "kontor/v1/options.proto";
+
+// Payment is a credit transfer as the bank received it.
+message Payment {
+  // The identifier that the bank of the debtor gave the transfer.
+  string transaction_id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 35
+  }];
+  // The reference that the debtor gave the transfer. The creditor receives it
+  // unchanged.
+  string end_to_end_id = 2 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 35
+    }
+  ];
+  Amount amount = 3 [(buf.validate.field).required = true];
+  // The date on which the banks settle the transfer, as YYYY-MM-DD.
+  string settlement_date = 4 [(buf.validate.field).string.pattern = "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"];
+  Party debtor = 5 [(buf.validate.field).required = true];
+  Party creditor = 6 [(buf.validate.field).required = true];
+  string remittance_info = 7 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.max_len = 140
+  ];
+}
+
+// Amount is an amount of money above zero.
+message Amount {
+  // An integer in the minor unit of the currency, written as decimal digits
+  // because a classified field is a text. It fits into 64 bits.
+  string minor_units = 1 [
+    (kontor.v1.data_class) = DATA_CLASS_FINANCIAL,
+    (buf.validate.field).string.pattern = "^[1-9][0-9]{0,17}$"
+  ];
+  // The code of ISO 4217.
+  string currency = 2 [(buf.validate.field).string.pattern = "^[A-Z]{3}$"];
+}
+
+message Party {
+  string name = 1 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 140
+    }
+  ];
+  // An IBAN, or the account number of a country without IBANs.
+  string account = 2 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.pattern = "^[A-Z0-9]{1,34}$"
+  ];
+}
+
+// CreditRejectionReason states why a payment cannot be credited to the account
+// of the creditor.
+enum CreditRejectionReason {
+  CREDIT_REJECTION_REASON_UNSPECIFIED = 0;
+  CREDIT_REJECTION_REASON_ACCOUNT_UNKNOWN = 1;
+  CREDIT_REJECTION_REASON_ACCOUNT_CLOSED = 2;
+  CREDIT_REJECTION_REASON_ACCOUNT_BLOCKED = 3;
+  CREDIT_REJECTION_REASON_CURRENCY_NOT_ACCEPTED = 4;
+}

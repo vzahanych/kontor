@@ -1,0 +1,139 @@
+{{- define "platform.collectorConfig" -}}
+{{- $ns := .Release.Namespace -}}
+{{- $listener := dict "root" . "dir" "/tls/server" "ca" "client_ca_file" -}}
+{{- $client := dict "root" . "dir" "/tls/client" "ca" "ca_file" -}}
+{{- $health := dict "root" . "dir" "/tls/server" -}}
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        tls:
+          {{- include "platform.telemetryTLS" $listener | nindent 10 }}
+exporters:
+  otlp_http/prometheus:
+    endpoint: https://prometheus.{{ $ns }}.svc:9090/api/v1/otlp
+    tls:
+      {{- include "platform.telemetryTLS" $client | nindent 6 }}
+  otlp_http/jaeger:
+    endpoint: https://jaeger.{{ $ns }}.svc:4318
+    tls:
+      {{- include "platform.telemetryTLS" $client | nindent 6 }}
+  otlp_http/loki:
+    endpoint: https://loki.{{ $ns }}.svc:3100/otlp
+    tls:
+      {{- include "platform.telemetryTLS" $client | nindent 6 }}
+extensions:
+  # The kubelet probes this listener and has no certificate.
+  health_check:
+    endpoint: 0.0.0.0:13133
+    tls:
+      {{- include "platform.telemetryTLS" $health | nindent 6 }}
+service:
+  extensions: [health_check]
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      exporters: [otlp_http/prometheus]
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_http/jaeger]
+    logs:
+      receivers: [otlp]
+      exporters: [otlp_http/loki]
+{{- end }}
+{{- $ns := .Release.Namespace -}}
+{{ include "platform.certificate" (dict
+  "name" "otel-collector-server"
+  "usage" "server"
+  "commonName" (printf "otel-collector.%s.svc" $ns)
+  "dnsNames" (include "platform.serviceNames" (dict "name" "otel-collector" "namespace" $ns) | fromYamlArray)) }}
+---
+{{ include "platform.certificate" (dict
+  "name" "otel-collector-client"
+  "usage" "client"
+  "commonName" "otel-collector") }}
+---
+# The collector is the only address that a service or the agent sends
+# telemetry to, so the stores behind it can change without a change to a sender.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector
+data:
+  config.yaml: |
+    {{- include "platform.collectorConfig" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+spec:
+  replicas: {{ .Values.telemetry.collector.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-collector
+  template:
+    metadata:
+      annotations:
+        {{- include "platform.configChecksum" (dict "root" . "template" "platform.collectorConfig") | nindent 8 }}
+      labels:
+        app.kubernetes.io/name: otel-collector
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: collector
+          image: {{ .Values.telemetry.collector.image }}
+          env:
+            # The Go TLS library then refuses, on every connection of the
+            # process, a key exchange that is not post-quantum or hybrid.
+            - name: GODEBUG
+              value: tlskex=pq
+          ports:
+            - name: otlp
+              containerPort: 4318
+            - name: health
+              containerPort: 13133
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+              scheme: HTTPS
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otelcol
+            - name: server-tls
+              mountPath: /tls/server
+            - name: client-tls
+              mountPath: /tls/client
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector
+        - name: server-tls
+          secret:
+            secretName: otel-collector-server-tls
+        - name: client-tls
+          secret:
+            secretName: otel-collector-client-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+spec:
+  selector:
+    app.kubernetes.io/name: otel-collector
+  ports:
+    - name: otlp
+      port: 4318
+      targetPort: otlp

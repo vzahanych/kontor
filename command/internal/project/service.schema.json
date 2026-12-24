@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kontor service manifest, kontor/v1",
+  "type": "object",
+  "required": ["apiVersion", "service", "contracts"],
+  "additionalProperties": false,
+  "dependentRequired": {
+    "topics": ["resources"],
+    "aggregates": ["resources", "topics", "database"],
+    "database": ["resources", "retention_years"],
+    "retention_years": ["database"],
+    "jobs": ["resources", "database"],
+    "resources": ["scaling"],
+    "scaling": ["resources"],
+    "data_classes": ["resources"]
+  },
+  "properties": {
+    "apiVersion": { "const": "kontor/v1" },
+    "service": { "$ref": "#/$defs/name" },
+    "contracts": {
+      "description": "A manifest with apiVersion, service and contracts alone declares a service that is not built yet.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "rpc": { "$ref": "#/$defs/contractFiles" },
+        "publishes": { "$ref": "#/$defs/contractFiles" },
+        "consumes": {
+          "description": "The full names of the consumed event messages.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*\\.v[1-9][0-9]*\\.[A-Z][A-Za-z0-9]*$" }
+        },
+        "calls": {
+          "description": "The full names of the called RPC methods of other services.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9]*\\.v[1-9][0-9]*\\.[A-Z][A-Za-z0-9]*\\.[A-Z][A-Za-z0-9]*$" }
+        }
+      }
+    },
+    "topics": {
+      "description": "One entry for each file under contracts.publishes, named after its Protocol Buffers package.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9]*\\.v[1-9][0-9]*$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["partitions"],
+        "additionalProperties": false,
+        "properties": {
+          "partitions": {
+            "description": "Fixed when the topic is created.",
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "aggregates": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,39}$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["events", "state"],
+        "additionalProperties": false,
+        "properties": {
+          "events": { "$ref": "#/$defs/contractFile" },
+          "state": {
+            "description": "Relative to the folder of the service.",
+            "type": "string",
+            "pattern": "^state/[a-z][a-z0-9_]*\\.proto$"
+          }
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "required": ["name", "pool"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "pool": {
+          "description": "The connections of one process to the pooler.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "classified_columns": {
+          "description": "The data class of each classified column, by table and column.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" },
+          "additionalProperties": { "$ref": "#/$defs/dataClass" }
+        }
+      }
+    },
+    "retention_years": { "type": "integer", "minimum": 1 },
+    "jobs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "every"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/name" },
+          "every": {
+            "description": "A whole number of seconds, minutes or hours, and at most 30 days.",
+            "type": "string",
+            "pattern": "^[1-9][0-9]*[smh]$"
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "required": ["size"],
+      "additionalProperties": false,
+      "properties": { "size": { "enum": ["s", "m"] } }
+    },
+    "scaling": {
+      "type": "object",
+      "required": ["min", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "min": { "type": "integer", "minimum": 1 },
+        "max": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "data_classes": {
+      "description": "The classes that the service may read.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/dataClass" }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+    "contractFile": {
+      "description": "Relative to the root of the project.",
+      "type": "string",
+      "pattern": "^proto/([a-z][a-z0-9]*/)+[a-z][a-z0-9_]*\\.proto$"
+    },
+    "contractFiles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/contractFile" }
+    },
+    "dataClass": { "enum": ["personal", "financial"] }
+  }
+}

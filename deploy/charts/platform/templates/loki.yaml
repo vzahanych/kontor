@@ -1,0 +1,144 @@
+{{- define "platform.lokiConfig" -}}
+auth_enabled: false
+server:
+  http_listen_port: 3100
+  # The parts of the single process call each other over gRPC without TLS, so
+  # that listener is bound to the loopback address.
+  grpc_listen_address: 127.0.0.1
+  http_tls_config:
+    cert_file: /tls/server/tls.crt
+    key_file: /tls/server/tls.key
+    client_auth_type: RequireAndVerifyClientCert
+    client_ca_file: /tls/server/ca.crt
+  tls_min_version: VersionTLS13
+# The kubelet probes this listener and has no certificate.
+internal_server:
+  enable: true
+  http_listen_address: 0.0.0.0
+  http_listen_port: 3101
+  http_tls_config:
+    cert_file: /tls/server/tls.crt
+    key_file: /tls/server/tls.key
+  tls_min_version: VersionTLS13
+common:
+  path_prefix: /loki
+  instance_addr: 127.0.0.1
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+schema_config:
+  configs:
+    - from: "2026-01-01"
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+limits_config:
+  retention_period: {{ .Values.telemetry.loki.retention }}
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+# Loki would otherwise send usage statistics to its vendor.
+analytics:
+  reporting_enabled: false
+{{- end }}
+{{- $ns := .Release.Namespace -}}
+{{ include "platform.certificate" (dict
+  "name" "loki-server"
+  "usage" "server"
+  "commonName" (printf "loki.%s.svc" $ns)
+  "dnsNames" (include "platform.serviceNames" (dict "name" "loki" "namespace" $ns) | fromYamlArray)) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki
+data:
+  config.yaml: |
+    {{- include "platform.lokiConfig" . | nindent 4 }}
+---
+# One instance, because the store is a folder on one volume.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: loki
+spec:
+  serviceName: loki
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+  template:
+    metadata:
+      annotations:
+        {{- include "platform.configChecksum" (dict "root" . "template" "platform.lokiConfig") | nindent 8 }}
+      labels:
+        app.kubernetes.io/name: loki
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: loki
+          image: {{ .Values.telemetry.loki.image }}
+          args: [-config.file=/etc/loki/config.yaml]
+          ports:
+            - name: https
+              containerPort: 3100
+            - name: health
+              containerPort: 3101
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: health
+              scheme: HTTPS
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/loki
+            - name: data
+              mountPath: /loki
+            - name: server-tls
+              mountPath: /tls/server
+      volumes:
+        - name: config
+          configMap:
+            name: loki
+        - name: server-tls
+          secret:
+            secretName: loki-server-tls
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.telemetry.loki.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loki
+spec:
+  selector:
+    app.kubernetes.io/name: loki
+  ports:
+    - name: https
+      port: 3100
+      targetPort: https

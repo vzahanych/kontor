@@ -1,0 +1,22 @@
+{
+  "enabledPlugins": {
+    "gopls-lsp@claude-plugins-official": true,
+    "modern-go-guidelines@goland-claude-marketplace": true,
+    "typescript-lsp@claude-plugins-official": true,
+    "protobuf@buf-plugins": true
+  },
+  "extraKnownMarketplaces": {
+    "goland-claude-marketplace": {
+      "source": {
+        "source": "github",
+        "repo": "JetBrains/go-modern-guidelines"
+      }
+    },
+    "buf-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "bufbuild/claude-plugins"
+      }
+    }
+  }
+}

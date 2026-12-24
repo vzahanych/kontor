@@ -1,0 +1,15 @@
+# These settings limit what the server offers to an agent. The cluster
+# permissions of the kubeconfig user still decide what can be read.
+read_only = true
+
+# The helm toolset is left out: its one read-only tool lists Helm's release
+# records, which Helm keeps in Secrets, and Secrets are denied below.
+toolsets = ["core", "config"]
+
+# configuration_view returns the kubeconfig with its tokens and client keys.
+disabled_tools = ["configuration_view"]
+
+[[denied_resources]]
+group = ""
+version = "v1"
+kind = "Secret"

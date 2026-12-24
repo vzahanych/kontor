@@ -1,0 +1,68 @@
+{{- range .Values.programs }}
+---
+# A process of a service that tests a package of the runtime library or the
+# generated program.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: check-runtime-{{ .name }}
+  {{- if hasKey . "hook" }}
+  # Helm creates a hook when the jobs of the release have ended, and it does
+  # not remove one with the release.
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-weight: {{ .hook | quote }}
+  {{- end }}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      {{- include "check.program" (merge (dict "root" $) .) | nindent 6 }}
+{{- end }}
+{{- range .Values.roles }}
+---
+# A role of the generated program of incoming-payments.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: incoming-payments-{{ .name }}
+  labels:
+    app: incoming-payments
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-weight: "1"
+spec:
+  replicas: {{ .replicas }}
+  {{- if eq .name "api" }}
+  # Kubernetes stops an old replica this many seconds after the new one is
+  # ready, so the DNS returns the new address before the old one ends.
+  minReadySeconds: 10
+  {{- end }}
+  selector:
+    matchLabels:
+      app: incoming-payments
+      role: {{ .name }}
+  template:
+    metadata:
+      labels:
+        app: incoming-payments
+        role: {{ .name }}
+    spec:
+      {{- include "check.program" (dict "root" $ "name" .name "program" "incoming-payments" "args" (list .name) "probes" true) | nindent 6 }}
+{{- end }}
+---
+# The address of the role api. It returns the addresses of all ready replicas,
+# because a client spreads its calls over them itself.
+apiVersion: v1
+kind: Service
+metadata:
+  name: incoming-payments
+spec:
+  clusterIP: None
+  selector:
+    app: incoming-payments
+    role: api
+  ports:
+    - name: rpc
+      port: 8443
