@@ -3,6 +3,8 @@
 package inboxtest
 
 import (
+	"slices"
+
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"kontor/runtime/db/dbtest"
@@ -12,6 +14,12 @@ var (
 	record = []uint32{
 		pgtype.TextOID, pgtype.TextOID, pgtype.ByteaOID, pgtype.Int4OID, pgtype.Int8OID,
 		pgtype.TextArrayOID, pgtype.ByteaArrayOID, pgtype.ByteaOID, pgtype.TextOID,
+	}
+	place = []uint32{pgtype.TextOID, pgtype.Int4OID, pgtype.Int8OID}
+	page  = []uint32{pgtype.TimestamptzOID, pgtype.TextOID, pgtype.Int4OID, pgtype.Int8OID, pgtype.Int8OID}
+	// listed are the columns with which every list describes an event.
+	listed = []uint32{
+		pgtype.TextOID, pgtype.Int4OID, pgtype.Int8OID, pgtype.TextOID, pgtype.ByteaOID, pgtype.TextArrayOID, pgtype.ByteaArrayOID, pgtype.TextOID,
 	}
 	// Shapes holds the shapes of the statements of the package inbox.
 	Shapes = map[string]dbtest.Shape{
@@ -37,5 +45,22 @@ var (
 			pgtype.ByteaArrayOID, pgtype.ByteaArrayOID, pgtype.ByteaOID, pgtype.TextOID,
 		}},
 		"InboxPrune": {Parameters: []uint32{pgtype.Float8OID, pgtype.Int8OID}},
+		"InboxListHeld": {Parameters: page, Columns: slices.Concat(listed, []uint32{
+			pgtype.BoolOID, pgtype.TimestamptzOID, pgtype.Int8OID, pgtype.UUIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TimestamptzOID,
+		})},
+		"InboxListRefused": {Parameters: page, Columns: slices.Concat(listed, []uint32{pgtype.TimestamptzOID})},
+		"InboxListDiscarded": {Parameters: page, Columns: slices.Concat(listed, []uint32{
+			pgtype.TextOID, pgtype.TextOID, pgtype.TimestamptzOID, pgtype.TextOID, pgtype.TimestamptzOID,
+		})},
+		"InboxFind":           {Parameters: place, Columns: []uint32{pgtype.TextOID, pgtype.ByteaOID, pgtype.TextArrayOID, pgtype.ByteaArrayOID, pgtype.ByteaOID}},
+		"InboxHeldEvent":      {Parameters: place, Columns: []uint32{pgtype.TextOID, pgtype.ByteaOID}},
+		"InboxFirst":          {Parameters: []uint32{pgtype.TextOID, pgtype.ByteaOID}, Columns: []uint32{pgtype.Int4OID, pgtype.Int8OID}},
+		"InboxRequestDiscard": {Parameters: []uint32{pgtype.TextOID, pgtype.ByteaOID, pgtype.Int4OID, pgtype.Int8OID, pgtype.TextOID, pgtype.TextOID}},
+		"InboxRequested": {Parameters: []uint32{pgtype.UUIDOID}, Columns: []uint32{
+			pgtype.TextOID, pgtype.Int4OID, pgtype.Int8OID, pgtype.TextOID, pgtype.ByteaOID, pgtype.TextOID, pgtype.TextOID, pgtype.TimestamptzOID,
+		}},
+		"InboxWithdrawDiscard": {Parameters: []uint32{pgtype.UUIDOID}, Columns: []uint32{pgtype.TextOID, pgtype.Int4OID, pgtype.Int8OID, pgtype.TextOID, pgtype.ByteaOID}},
+		"InboxDiscard":         {Parameters: []uint32{pgtype.UUIDOID, pgtype.TextOID}},
+		"InboxUnholdEmpty":     {Parameters: []uint32{pgtype.TextOID, pgtype.ByteaOID}},
 	}
 )

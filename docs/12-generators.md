@@ -2,7 +2,7 @@
 
 A generator reads the declarations of a project and writes code or migrations from them. The first version has eight generators, and this document describes the six of step 3: contracts, runtime tables, repositories, aggregates, service and business skeleton. It also describes the command `kontor gen`, which runs them.
 
-This document implements the sections "Generators" and "How generated code calls business logic" of the first version. All six generators are written in the folder `command/`, with the parts that concern RPC, whose design `14-rpc-package.md` describes. The four tables of the audit log, its sealer and its verification are part of their output, as `15-audit-package.md` describes. The package `fieldcrypt`, which the generated code needs, is written in the folder `runtime/fieldcrypt/`. A trial wrote the output for the event handlers, the job, the aggregate and the queries of `incoming-payments` partly with the tools and partly by hand, compiled it against the eight packages of the runtime library, and ran the two blocks of PL/pgSQL of this document in the PostgreSQL 18.7 of the local environment inside a transaction that was rolled back. The package `fieldcrypt` did not exist then and was replaced by a stand-in without encryption. Protovalidate was not part of the trial, and the written aggregates use it in version 1.4.1. Flyway has applied the generated migrations in the local environment since then.
+This document implements the sections "Generators" and "How generated code calls business logic" of the first version. All six generators are written in the folder `command/`, with the parts that concern RPC, whose design `14-rpc-package.md` describes. The four tables of the audit log, its sealer and its verification are part of their output, as `15-audit-package.md` describes, and so is the role of the operator interface, as `17-admin-package.md` describes. The package `fieldcrypt`, which the generated code needs, is written in the folder `runtime/fieldcrypt/`. A trial wrote the output for the event handlers, the job, the aggregate and the queries of `incoming-payments` partly with the tools and partly by hand, compiled it against the eight packages of the runtime library, and ran the two blocks of PL/pgSQL of this document in the PostgreSQL 18.7 of the local environment inside a transaction that was rolled back. The package `fieldcrypt` did not exist then and was replaced by a stand-in without encryption. Protovalidate was not part of the trial, and the written aggregates use it in version 1.4.1. Flyway has applied the generated migrations in the local environment since then.
 
 ## The command `kontor gen`
 
@@ -57,6 +57,7 @@ The command checks what the generators rely on. The first rule covers the form o
 - Every data class of a field in a published event is listed under `data_classes` of the publisher. A service whose manifest has no `resources` is not built yet and is left out.
 - The field that is the key of an event has no data class, because the broker and the events table hold the key unencrypted.
 - The contracts under `rpc` and the methods under `calls` follow the rules of `14-rpc-package.md`.
+- The name of a service does not end with `-admin`, because the operator interface of a service has the name of the service with this ending, as `17-admin-package.md` describes.
 - No two generated names collide, as the section "Names" describes.
 
 The rule on consumed events is the check "Event publishers" of the first version. The generators need it as well, so it is written once and `kontor check` calls the same function.
@@ -142,7 +143,7 @@ The versioned files of the schema `kontor` are numbered from 1 and are part of t
 | File | Content |
 | --- | --- |
 | `V1__outbox.sql` | The outbox |
-| `V2__inbox.sql` | The five tables of the inbox |
+| `V2__inbox.sql` | The seven tables of the inbox |
 | `V3__job_runs.sql` | The job runs |
 | `V4__audit.sql` | The four tables of the audit log |
 | `afterMigrate.sql` | The events tables, and the partitions of these tables and of the audit log |
@@ -325,8 +326,9 @@ The method `Jobs` returns the jobs of the manifest with their intervals. The fun
 | `consumer` | `fieldcrypt`, the clients of the called services, `inbox`, then `events` with the handlers | Until the stop signal |
 | `relay` | `outbox` with the topics under `publishes` and the audit topic, then the sealer of `audit` | Until the stop signal |
 | `jobs` | `fieldcrypt`, the clients of the called services, the verifier of `audit`, then `jobs` with the jobs of the manifest and the verification | Until the stop signal |
+| `admin` | `inbox`, then the server of `admin` | Until the stop signal |
 
-The program contains the roles `relay` and `jobs` in every service with a database, because they seal and verify the audit records, and the two other roles only when the manifest declares something for them. The role `jobs` opens `fieldcrypt` and the clients only when the manifest declares a job. Any other argument ends it with the status 2 and a line that names its roles, before it connects to anything. A service without a database has no role, so it gets no `main.go`.
+The program contains the roles `relay` and `jobs` in every service with a database, because they seal and verify the audit records, and the three other roles only when the manifest declares something for them. The role `api` needs a method, and the roles `consumer` and `admin` need a consumed event. The role `jobs` opens `fieldcrypt` and the clients only when the manifest declares a job. Any other argument ends it with the status 2 and a line that names its roles, before it connects to anything. A service without a database has no role, so it gets no `main.go`.
 
 A role reports ready when every package that it needs has started. When it ends, `main.go` closes what it opened in the reverse order and calls `Shutdown` last. An error ends the process with the status 1. A stop signal during the start ends it with the status 0, because a rollout that replaces a starting pod is no failure.
 
@@ -386,7 +388,7 @@ A load function is a method of `Tx`, so part 5 wrote the first form of `service.
 
 `fieldcrypt` was planned for step 4 and moves into step 3. It decides the Go type of every classified column and the content of every stored event. Generators without it would write code that stores plain values, and all of this code and the tests of it would have to change afterwards.
 
-Everything that concerns RPC was added in step 4 with the package `rpc`: the key `contracts.calls` with its rules, the list of the RPC methods and the clients, the methods of `Logic` for the RPC methods with their skeletons, and the role `api`. Without `rpc` these parts had no caller. The audit log joins the generated code in the same step, as `15-audit-package.md` describes. It consists of the four tables, the name of the service for `jobs`, the sealer in the role `relay` and the verification in the role `jobs`.
+Everything that concerns RPC was added in step 4 with the package `rpc`: the key `contracts.calls` with its rules, the list of the RPC methods and the clients, the methods of `Logic` for the RPC methods with their skeletons, and the role `api`. Without `rpc` these parts had no caller. The audit log joins the generated code in the same step, as `15-audit-package.md` describes. It consists of the four tables, the name of the service for `jobs`, the sealer in the role `relay` and the verification in the role `jobs`. The last addition of the step is the role `admin` with the rule on the name of a service.
 
 ## Tests
 
@@ -399,21 +401,22 @@ The tests use the reference project, so no second set of declarations has to be 
 5. **The aggregates.** The program of the job `check-runtime-fieldcrypt` records two events of a payment and loads it with the generated code against PostgreSQL and Vault. It also expects that an event which breaks a rule of its contract and an event of another payment are not recorded. A test with pairs of declarations covers the names that collide.
 6. **The business files.** A test changes the business files of a copy of `reference/` and expects the files that the generator creates: none for a changed function and a renamed file, and one for a function that was removed or belongs to a new declaration. It also expects the error for a file without its function and the line for a function without its declaration.
 7. **The migrations in PostgreSQL.** The job of the migration certificate in the chart `check` applies the generated migrations with Flyway, twice, and expects that the second run succeeds and applies no migration. The programs that test the packages then work on these tables. The files `afterMigrate.sql` ran twice in a transaction of a trial, and the tables, policies, constraints and rights in the catalogue of PostgreSQL were the same afterwards.
-8. **The service.** A test adds four services to a copy of `reference/` and compiles what the command writes for them, because `incoming-payments` has almost every kind of declaration. One has RPC methods alone, one an aggregate and RPC methods, one consumed events and a call, and one jobs and calls to two services. The test also expects the callers in the list of the methods and no undeclared method in a client. The generated program of `incoming-payments` runs in the local environment with two replicas for each of the roles `api`, `consumer` and `jobs` and one for `relay`. `check.sh` builds it with the business functions of the folder `deploy/service/logic/`, which the option `-overlay` of the Go command puts in the place of the business files.
+8. **The service.** A test adds four services to a copy of `reference/` and compiles what the command writes for them, because `incoming-payments` has almost every kind of declaration. One has RPC methods alone, one an aggregate and RPC methods, one consumed events and a call, and one jobs and calls to two services. The test also expects the callers in the list of the methods and no undeclared method in a client. The generated program of `incoming-payments` runs in the local environment with two replicas for each of the roles `api`, `consumer`, `jobs` and `admin` and one for `relay`. `check.sh` builds it with the business functions of the folder `deploy/service/logic/`, which the option `-overlay` of the Go command puts in the place of the business files.
 
-The job `check-runtime-service-publish` publishes 40 payments of two tenants as the service `gateway`, with encrypted fields, and the job `check-runtime-service` expects nine things.
+The job `check-runtime-service-publish` publishes 40 payments of two tenants as the service `gateway`, with encrypted fields, and the job `check-runtime-service` expects ten things.
 
 1. Each payment and each return is recorded, and the payment has the content that `gateway` encrypted.
 2. The job has recorded one event for each payment that waits.
 3. An event that breaks a rule of its contract is held with the event behind it, and the reason names the field and not its content.
-4. An event that a business function refuses is stored with its reason.
-5. Each change of a payment and the refused event have one audit record, which names the event or the run that caused it and the trace of the payment.
-6. The outbox is empty.
-7. The audit topic holds every audit record of the tables once, in one chain for each tenant that continues the one of the job `check-runtime-audit`.
-8. The generated job has verified the chain of each tenant and has found no difference.
-9. Both replicas of the consumer handled events, each event was handled once, and the relay published the events that followed from it in the same trace.
+4. An event whose business function fails in every attempt is held with the event behind it.
+5. An event that a business function refuses is stored with its reason.
+6. Each change of a payment and the refused event have one audit record, which names the event or the run that caused it and the trace of the payment.
+7. The outbox is empty.
+8. The audit topic holds every audit record of the tables once, in one chain for each tenant that continues the one of the job `check-runtime-audit`.
+9. The generated job has verified the chain of each tenant and has found no difference.
+10. Both replicas of the consumer handled events, each event was handled once, and the relay published the events that followed from it in the same trace.
 
-The job `check-runtime-rpc` then calls the role `api` as the service `gateway`, as `14-rpc-package.md` describes.
+The job `check-runtime-rpc` then calls the role `api` as the service `gateway`, as `14-rpc-package.md` describes. The job `check-runtime-admin` follows, during which two operators use the role `admin` with the command `kontor`, as `17-admin-package.md` describes.
 
 ## Not part of the generators
 

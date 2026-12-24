@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
 	"net"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -32,8 +30,6 @@ import (
 const (
 	getMethod  = "incomingpayments.v1.IncomingPaymentsService/GetIncomingPayment"
 	listMethod = "incomingpayments.v1.IncomingPaymentsService/ListIncomingPayments"
-
-	loki = "loki.kontor-platform.svc"
 
 	// read is the number of a payment that is not returned.
 	read = 1
@@ -206,20 +202,8 @@ func (c *caller) counted() error {
 
 // logged expects one line for each call in the logs of the replicas.
 func (c *caller) logged() error {
-	body, err := report.Read(c.id, loki, "3100", "/loki/api/v1/query_range", url.Values{
-		"query": {fmt.Sprintf(`{k8s_namespace_name="kontor", k8s_pod_name=~%q}`, c.pods())}, "limit": {"5000"},
-	})
+	written, err := report.Lines(c.id, c.pods())
 	if err != nil {
-		return err
-	}
-	var answer struct {
-		Data struct {
-			Result []struct {
-				Values [][2]string `json:"values"`
-			} `json:"result"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(body), &answer); err != nil {
 		return err
 	}
 	payment := paymentOf(read)
@@ -227,17 +211,14 @@ func (c *caller) logged() error {
 		payment.EndToEndId, payment.Debtor.Name, payment.Debtor.Account, payment.Creditor.Name, payment.Creditor.Account, payment.RemittanceInfo,
 	}
 	lines, want := 0, 0
-	for _, stream := range answer.Data.Result {
-		for _, value := range stream.Values {
-			line := value[1]
-			for _, content := range classified {
-				if strings.Contains(line, content) {
-					return errors.New("a line holds classified content")
-				}
+	for _, line := range written {
+		for _, content := range classified {
+			if strings.Contains(line, content) {
+				return errors.New("a line holds classified content")
 			}
-			if strings.Contains(line, `"msg":"call `) && strings.Contains(line, `"caller":"gateway"`) {
-				lines++
-			}
+		}
+		if strings.Contains(line, `"msg":"call `) && strings.Contains(line, `"caller":"gateway"`) {
+			lines++
 		}
 	}
 	for _, calls := range c.outcomes {

@@ -145,7 +145,7 @@ The first version has eight generators. Each reads declarations and writes files
 | Contracts | `proto/` | Go messages |
 | Repositories | Migrations, queries, classified columns | Typed query functions. A classified column gets a Go type that encrypts on writing and decrypts on reading. |
 | Aggregates | Manifest, contracts and state messages | For each aggregate the Go type of its state, the function that loads an object from its events, and one function per event that records it |
-| Runtime tables | Manifest | Migrations for the events table of each aggregate with the partitions of its years, the outbox, the five tables of the inbox, the job runs and the four tables of the audit log, the tenant policy of every table, the check constraints of the classified columns and the rights of the database roles |
+| Runtime tables | Manifest | Migrations for the events table of each aggregate with the partitions of its years, the outbox, the seven tables of the inbox, the job runs and the four tables of the audit log, the tenant policy of every table, the check constraints of the classified columns and the rights of the database roles |
 | Service | Manifests and contracts | The interface of the business files, the transaction type, one handler per consumed event, one entry per RPC method with its allowed callers, one client per called service, the list of jobs, and `main.go`, which wires the runtime library, the generated code and the business files |
 | Business skeleton | Manifest and contracts | One empty function per consumed event, per RPC method, per job and per event of an aggregate, and one per aggregate that writes its read tables, in `internal/logic/`. These files are created once. |
 | Deployment | Manifest and project settings | Helm chart with one workload per process role, scaling rules, disruption budget, pooler configuration with its user name map, migration job, topics with their access rights, Vault roles and policies |
@@ -209,7 +209,7 @@ The runtime library is one Go module that every service links. It holds the code
 | `jobs` | Periodic jobs that run once per interval across all replicas |
 | `identity` | The login to Vault, the service certificate with its renewal, and the TLS configuration of the Cryptography section |
 | `oidc` | The verification of a person's token and of its proof of possession against the OIDC providers of the environment, and the mapping to the acting person, the tenants and the roles |
-| `admin` | The operator interface for held events |
+| `admin` | The operator interface, which shows the held and refused events, releases a held key and discards a held event with the approval of a second operator |
 | `telemetry` | Logs, metrics, traces, health probes and graceful shutdown |
 
 ### Serving a call
@@ -229,7 +229,7 @@ The consumer handles one event in one database transaction, so a change and the 
 A consumed event can fail in four ways, and in none of them is an event dropped without a record.
 
 - **The business function refuses the event.** A rule of the service rejects it, for example because the payment is in a status that does not allow the change. The changes of the function are rolled back, the event is stored with the reason, an alert is raised and the consumer continues.
-- **The business function fails repeatedly.** After five attempts the consumer holds the key of the event. The event and every later event with the same key are stored in their order and are not processed, while events with other keys continue. An operator releases the key after the cause is fixed, and the stored events are then processed in order. Discarding a held event needs the approval of a second operator, and both actions are recorded in the audit log.
+- **The business function fails repeatedly.** After five attempts the consumer holds the key of the event. The event and every later event with the same key are stored in their order and are not processed, while events with other keys continue. An operator releases the key after the cause is fixed, and the stored events are then processed in order. Discarding a held event needs the approval of a second operator, and both actions are recorded in the audit log. The document `17-admin-package.md` describes the design.
 - **A dependency is unavailable.** When the database, the broker or Vault cannot be reached, the consumer stops reading and retries until the dependency returns. No event is held for this reason.
 - **The record is no event.** Its envelope cannot be read, so neither its tenant nor its identifier is known. The record is stored with the reason, an alert is raised and the consumer continues.
 
@@ -253,7 +253,7 @@ A run that fails is repeated until it succeeds or the next one is due. The funct
 
 ### Process roles
 
-One binary contains four roles: `api` serves RPC, `consumer` handles events, `relay` publishes the outbox and seals the audit records, and `jobs` runs periodic jobs and verifies the audit records. The deployment generator creates one workload per role, so each role scales by its own measure. The `api` role scales on load and the `consumer` role on the number of waiting events. The `relay` role scales on the age of the oldest row of the outbox, between two replicas and the declared maximum, and more replicas than lanes are never started. The `jobs` role runs with two replicas.
+One binary contains five roles: `api` serves RPC, `consumer` handles events, `relay` publishes the outbox and seals the audit records, `jobs` runs periodic jobs and verifies the audit records, and `admin` serves the operators. The deployment generator creates one workload per role, so each role scales by its own measure. The `api` role scales on load and the `consumer` role on the number of waiting events. The `relay` role scales on the age of the oldest row of the outbox, between two replicas and the declared maximum, and more replicas than lanes are never started. The roles `jobs` and `admin` run with two replicas each.
 
 ## Tenant isolation
 
@@ -286,17 +286,19 @@ A service proves its identity with its certificate on every connection, and no p
 - **RPC.** Both sides present their certificates, and the server accepts only the callers that the manifests allow for the called method.
 - **Broker.** The broker's listener demands a client certificate that Vault issued. Access rights are bound to the name in the certificate: a service may write only to its own topics and read only the topics whose events it lists.
 - **Database.** The service connects to the pooler with its certificate, and the pooler takes the database role from the certificate's name. The pooler connects to PostgreSQL with a certificate of its own, and PostgreSQL maps that certificate only to the roles of this one database. Each database has its own pooler, which is PgBouncer.
-- **Operators.** A person who uses the operator interface presents a token of an OIDC provider that the project settings declare for the environment, and the token carries the operator role. Every action is recorded with the person.
+- **Operators.** A person who uses the operator interface presents a token of an OIDC provider that the project settings declare for the environment, and the token carries the operator role. Every action is recorded with the person. The person reaches the interface of every service through one entry point of the environment, which passes the TLS connection on to the service without ending it.
 
 PgBouncer has no setting for the key-exchange group of TLS, so the group is set through the OpenSSL configuration of its image. The section "Key exchange of the components" states for each component of an environment whether the hybrid key exchange of the Cryptography section is negotiated, and it records the exceptions of the three components that cannot negotiate it and of the two clients that cannot offer it, which are the kubelet and the browser of a person.
 
 ### OIDC providers
 
-The provider that issues the tokens of persons is a setting of an environment and not a part of the framework. An institution usually has a provider for its staff already, a product can bring one for its users, and a project with several tenants can need one for each of them. The project settings therefore declare the providers of every environment, and the runtime package `oidc` accepts a token only from a declared provider. The sketch shows the declaration of one provider.
+The provider that issues the tokens of persons is a setting of an environment and not a part of the framework. An institution usually has a provider for its staff already, a product can bring one for its users, and a project with several tenants can need one for each of them. The project settings therefore declare the providers of every environment, and the runtime package `oidc` accepts a token only from a declared provider. The sketch shows the declaration of one provider. The keys `entry` and `trust` name the entry point of the environment and the file with its root certificate, which the command `kontor` needs, as `17-admin-package.md` describes.
 
 ```yaml
 environments:
   production:
+    entry: kontor.bank.example:443
+    trust: environments/production.pem
     oidc:
       - name: staff
         type: standard
@@ -328,7 +330,7 @@ The charts of the environment contain Keycloak as a provider that the framework 
 
 The package reads from a provider and never administers it. The application of the command, the audience and the groups behind the roles therefore have to exist at the provider before a person can log in. The chart creates them in Keycloak, and an institution creates them at its own provider.
 
-A person logs in with the subcommand `kontor login`. The command opens the login page of the provider in a browser and uses the authorisation code flow with PKCE, so it never sees the password or the second factor of the person. It generates the key that the token is bound to and signs every request to the operator interface with it.
+A person logs in with the subcommand `kontor login`. The command opens the login page of the provider in a browser and uses the authorisation code flow with PKCE, so it never sees the password or the second factor of the person. It generates the key that the token is bound to and signs every request to the operator interface with it. The token is valid for 15 minutes and is not renewed, so a person proves both factors again after that time. The document `17-admin-package.md` describes the login.
 
 ## Database roles and migrations
 
@@ -360,9 +362,9 @@ The command `kontor` has six subcommands in the first version.
 | `kontor deploy` | Deploys to the named environment |
 | `kontor emit` | Publishes an event of any contract, which is how a stand-in takes the place of a service that is not built |
 | `kontor login` | Logs a person in at an OIDC provider of the named environment, for the subcommands that act for a person |
-| `kontor events` | Lists the refused and held events of a service, releases a held key and discards a held event |
+| `kontor events` | Lists the held, refused and discarded events of a service, releases a held key, and requests, approves or withdraws the discard of a held event |
 
-Every environment runs the same components from the same charts: PostgreSQL with the CloudNativePG operator, PgBouncer, Apache Kafka with Strimzi, Apicurio Registry, Vault, cert-manager, the autoscaler and the telemetry backend, which consists of the OpenTelemetry Collector, Prometheus, Jaeger and Loki. Keycloak belongs to the charts as well, and an environment runs it unless every OIDC provider of the environment belongs to the institution, as the section "OIDC providers" describes. The charts are in the folder `deploy/` of the framework's repository, and `deploy/README.md` describes them. The local environment is a Kubernetes cluster on the developer's machine, and it differs from production in four points.
+Every environment runs the same components from the same charts: PostgreSQL with the CloudNativePG operator, PgBouncer, Apache Kafka with Strimzi, Apicurio Registry, Vault, cert-manager, the autoscaler and the telemetry backend, which consists of the OpenTelemetry Collector, Prometheus, Jaeger and Loki. Keycloak belongs to the charts as well, and an environment runs it unless every OIDC provider of the environment belongs to the institution, as the section "OIDC providers" describes. The entry point is part of the charts too. It is an NGINX that passes TLS connections from outside the cluster on to the operator interfaces and to Keycloak. The charts are in the folder `deploy/` of the framework's repository, and `deploy/README.md` describes them. The local environment is a Kubernetes cluster on the developer's machine, and it differs from production in four points.
 
 - Each component runs as a single replica, so a topic has one replica.
 - Vault is the community edition.
@@ -444,7 +446,7 @@ The following parts are left out, because `incoming-payments` does not need them
 
 ## Decisions
 
-Twenty-one decisions shape this version. The table states each choice, and the named section describes it.
+Twenty-two decisions shape this version. The table states each choice, and the named section describes it.
 
 | Decision | Choice | Section |
 | --- | --- | --- |
@@ -461,7 +463,7 @@ Twenty-one decisions shape this version. The table states each choice, and the n
 | Encryption keys | One per tenant, service, data class and year, destroyed when the retention period ends | Classified data |
 | Tenant isolation | Row-level security that fails closed | Tenant isolation |
 | Audit log | Written in the transaction of the change, sealed in batches with one chain per tenant and service, archived unchangeable | Audit log |
-| Process roles | One binary with four roles as separate workloads | Process roles |
+| Process roles | One binary with five roles as separate workloads | Process roles |
 | Failing events | Refused, held by key, retried, or stored as unreadable, by the kind of failure | Consuming an event |
 | PostgreSQL operation | The CloudNativePG operator, with databases and roles declared without passwords | The command and the environments |
 | Certificates of the components | Requested from Vault by cert-manager, with every private key generated where it is used | The command and the environments |
@@ -469,6 +471,7 @@ Twenty-one decisions shape this version. The table states each choice, and the n
 | Use of the registry | By the command at deployment, never by a service at run time | Publishing an event |
 | Telemetry backend | The OpenTelemetry Collector in front of Prometheus, Jaeger and Loki, with a log agent on every node, one set in every environment | The command and the environments |
 | Identity of persons | Tokens of the OIDC providers that the project settings declare for an environment, each connected through the adapter of its type, with Keycloak in the charts for an environment without a provider of its own | OIDC providers |
+| Access of operators | An entry point that passes TLS on by the name of the server, in front of an operator interface in every service that consumes events | `17-admin-package.md` |
 
 Three of the choices exclude a candidate that was named before.
 
@@ -487,4 +490,4 @@ The declarations of `incoming-payments` are written first and serve as the test 
 5. The deployment generator, the stand-ins and the checks.
 6. The business logic of `incoming-payments`.
 
-`identity` is the first package of the runtime library, because the environment accepts no connection without the service certificate. The document `03-identity-package.md` describes its design. The pooler, the broker and the collector each demand that certificate and the TLS configuration of the Cryptography section, and `identity` provides both, so no other package can reach a component before it exists. `telemetry` is the second package, because every later package writes its logs, metrics and traces through it. The document `04-telemetry-package.md` describes its design. `db` is the third package, because `outbox`, `inbox` and `jobs` write their rows inside a transaction of it. The document `05-db-package.md` describes its design. `outbox` is the fourth package, because the publisher of `events` writes through it and the role `relay` runs it. The document `06-outbox-package.md` describes its design. `eventstore` is the fifth package, because it needs `db` and `outbox` alone: it stores the record of the broker with its headers and its payload and does not read the envelope that `events` writes into them. The document `08-eventstore-package.md` describes its design. `inbox` is the sixth package, because it needs `db` alone and the consumer of `events` calls it for every event. The document `09-inbox-package.md` describes its design. `events` is the seventh package, because its consumer works on the tables of `inbox` and its envelope is stored through `outbox` and `eventstore`. The document `10-events-package.md` describes its design. `jobs` is the eighth package and ends step 2. It needs `db` alone, and it shares the rule for a failed call of a business function with `events`. The document `11-jobs-package.md` describes its design. `fieldcrypt` is the ninth package and is built between the generators of step 3, because it decides the Go type of every classified column and the content of every stored event, as the section "Order of implementation" of `12-generators.md` explains. The document `13-fieldcrypt-package.md` describes its design. `rpc` is the tenth package and the first one of step 4. The document `14-rpc-package.md` describes its design. `audit` is the eleventh package, because `admin` records the actions of the operators with it. The document `15-audit-package.md` describes its design. `oidc` is the twelfth package, because `admin` takes the person who acts from it. The document `16-oidc-package.md` describes its design.
+`identity` is the first package of the runtime library, because the environment accepts no connection without the service certificate. The document `03-identity-package.md` describes its design. The pooler, the broker and the collector each demand that certificate and the TLS configuration of the Cryptography section, and `identity` provides both, so no other package can reach a component before it exists. `telemetry` is the second package, because every later package writes its logs, metrics and traces through it. The document `04-telemetry-package.md` describes its design. `db` is the third package, because `outbox`, `inbox` and `jobs` write their rows inside a transaction of it. The document `05-db-package.md` describes its design. `outbox` is the fourth package, because the publisher of `events` writes through it and the role `relay` runs it. The document `06-outbox-package.md` describes its design. `eventstore` is the fifth package, because it needs `db` and `outbox` alone: it stores the record of the broker with its headers and its payload and does not read the envelope that `events` writes into them. The document `08-eventstore-package.md` describes its design. `inbox` is the sixth package, because it needs `db` alone and the consumer of `events` calls it for every event. The document `09-inbox-package.md` describes its design. `events` is the seventh package, because its consumer works on the tables of `inbox` and its envelope is stored through `outbox` and `eventstore`. The document `10-events-package.md` describes its design. `jobs` is the eighth package and ends step 2. It needs `db` alone, and it shares the rule for a failed call of a business function with `events`. The document `11-jobs-package.md` describes its design. `fieldcrypt` is the ninth package and is built between the generators of step 3, because it decides the Go type of every classified column and the content of every stored event, as the section "Order of implementation" of `12-generators.md` explains. The document `13-fieldcrypt-package.md` describes its design. `rpc` is the tenth package and the first one of step 4. The document `14-rpc-package.md` describes its design. `audit` is the eleventh package, because `admin` records the actions of the operators with it. The document `15-audit-package.md` describes its design. `oidc` is the twelfth package, because `admin` takes the person who acts from it. The document `16-oidc-package.md` describes its design. `admin` is the thirteenth and last package, because it uses `oidc`, `audit` and `inbox`. The document `17-admin-package.md` describes its design.

@@ -6,6 +6,9 @@
 /docs/*.html
 /docs/*_files/
 
+# The root certificate of the local environment, which up.sh writes.
+/reference/environments/local.pem
+
 # Programs that go build leaves in their folder.
 /deploy/db/db
 /deploy/identity/identity

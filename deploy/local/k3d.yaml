@@ -4,6 +4,12 @@ metadata:
   name: kontor
 servers: 1
 image: rancher/k3s:v1.35.5-k3s1
+# The address of the entry point on this machine. The issuer of the realm names
+# the port 8443, so a browser needs the same port here.
+ports:
+  - port: 127.0.0.1:8443:30443
+    nodeFilters:
+      - server:0:direct
 options:
   k3d:
     wait: true

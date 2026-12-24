@@ -59,17 +59,25 @@ func (i *Identity) Server() *tls.Config {
 	}
 }
 
-// Probes returns the TLS configuration of the listener that the kubelet
-// probes. The kubelet has no certificate, so the listener demands none.
-func (i *Identity) Probes() *tls.Config {
+// Persons returns the TLS configuration of a listener for persons. A person
+// has no certificate, so the listener demands none and proves nobody.
+func (i *Identity) Persons() *tls.Config {
 	config := i.Server()
 	config.ClientCAs, config.ClientAuth = nil, tls.NoClientCert
-	if i.kubelet != 0 {
-		config.CurvePreferences = []tls.CurveID{i.kubelet}
-	}
 	config.VerifyConnection = func(state tls.ConnectionState) error {
 		i.record("", state)
 		return nil
+	}
+	return config
+}
+
+// Probes returns the TLS configuration of the listener that the kubelet
+// probes. The kubelet has no certificate either, and it can have a group of
+// its own.
+func (i *Identity) Probes() *tls.Config {
+	config := i.Persons()
+	if i.kubelet != 0 {
+		config.CurvePreferences = []tls.CurveID{i.kubelet}
 	}
 	return config
 }

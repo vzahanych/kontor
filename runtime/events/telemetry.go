@@ -55,8 +55,8 @@ func topicOf(name string) metric.MeasurementOption {
 	return metric.WithAttributes(attribute.String("topic", name))
 }
 
-// publishOf returns the span that published the record with the headers.
-func publishOf(headers []outbox.Header) trace.SpanContext {
+// PublishSpan returns the span that published the record with the headers.
+func PublishSpan(headers []outbox.Header) trace.SpanContext {
 	carrier := propagation.MapCarrier{}
 	for _, header := range headers {
 		if header.Name == "traceparent" {

@@ -2,18 +2,19 @@
 
 `inbox` is the package of the runtime library that keeps what a service knows about the events that it has consumed. It recognises an event that the broker delivers a second time, and it stores the events that a business function refused, the events that wait behind a held key and the records that are no event. It follows `eventstore` in the order of implementation, because it needs `db` alone, and the consumer of `events`, which `10-events-package.md` describes, calls it for every event.
 
-This document describes the design of the package and of its five tables. It implements the section "Consuming an event" of the first version, and it does not repeat the reasons of that section. The package is written in the folder `runtime/inbox/`. What the document states about PostgreSQL was observed in two ways against the PostgreSQL 18.7 of the local environment. The trials ran with `psql`, in sessions that took the application role of `incoming_payments` and did not pass the pooler, before the package existed. The job of the section "Tests" then ran the statements of the package through the pooler. A statement that comes from the documentation of Kafka alone names it as its source. The section "What the trial measured" holds the figures, and the trial tables are removed.
+This document describes the design of the package and of its seven tables. It implements the section "Consuming an event" of the first version, and it does not repeat the reasons of that section. The package is written in the folder `runtime/inbox/`. What the document states about PostgreSQL was observed in two ways against the PostgreSQL 18.7 of the local environment. The trials ran with `psql`, in sessions that took the application role of `incoming_payments` and did not pass the pooler, before the package existed. The job of the section "Tests" then ran the statements of the package through the pooler. A statement that comes from the documentation of Kafka alone names it as its source. The section "What the trial measured" holds the figures, and the trial tables are removed. The trial of the statements for an operator is described in `17-admin-package.md`.
 
 ## Task
 
-The package has four tasks, and all of them are statements on tables of the service's own database.
+The package has five tasks, and all of them are statements on tables of the service's own database.
 
 1. **Recognising a repeat.** The package enters the identifier of a consumed event into a table, and it reports an identifier that is already there.
 2. **Storing a refused event.** It stores an event that a business function refused, together with the reason.
 3. **Holding a key.** It stores an event whose business function failed repeatedly and every later event of the same key, and it hands them out in their order after an operator has released the key.
 4. **Storing an unreadable record.** It stores a record whose envelope names no event, together with the reason.
+5. **Serving an operator.** It lists the held, the refused and the discarded events of a tenant, and it moves a held event to the discarded ones when two persons agree on it.
 
-The package decides nothing about an event. The consumer of `events` reads the record from the broker, runs the interceptors, calls the business function and counts its attempts, and it tells the package the outcome. The operator interface of `admin` releases a key through the package. The package therefore opens no connection to the broker, and with one exception it opens no transaction: it receives a transaction of `db`, so an entry is committed with the change that its event caused, or not at all. The exception is the removal of old entries, which runs in transactions of its own.
+The package decides nothing about an event. The consumer of `events` reads the record from the broker, runs the interceptors, calls the business function and counts its attempts, and it tells the package the outcome. The operator interface of `admin` lists the events, releases a key and discards an event through the package. The package therefore opens no connection to the broker, and with one exception it opens no transaction: it receives a transaction of `db`, so an entry is committed with the change that its event caused, or not at all. The exception is the removal of old entries, which runs in transactions of its own.
 
 The event store cannot take over these tasks, although a recorded event could name the event that caused it. Such a check would find a repeat only when the business function loads the same object in both runs, it would find nothing for an event that leads to no recorded event, and it would lose the causes when an object is loaded from a snapshot. The refused and the held events are records of other services that were not applied, and the held events are a queue whose rows are removed, while an events table is insert-only for the application role.
 
@@ -21,19 +22,21 @@ The package does not know what an event is, as `outbox` and `eventstore` do not.
 
 ## The tables
 
-The package has five tables in the schema `kontor`, and each of them has a task of its own.
+The package has seven tables in the schema `kontor`, and each of them has a task of its own.
 
 | Table | Content | Rows leave it |
 | --- | --- | --- |
 | `kontor.inbox` | One entry for each consumed event that has an outcome | When they are older than the broker keeps an event |
 | `kontor.refused_events` | The events that a business function refused, with the reason | Never, for the application role |
-| `kontor.held_keys` | The keys that are held or released, with the reason of the hold | When the last event of a released key is handled |
-| `kontor.held_events` | The events that wait behind a key, in their order | When they are handled or refused after the release |
+| `kontor.held_keys` | The keys that are held or released, with the reason of the hold | When the last event of a released key is handled, or the last one of a held key is discarded |
+| `kontor.held_events` | The events that wait behind a key, in their order | When they are handled or refused after the release, or discarded |
+| `kontor.discard_requests` | The requests of a person to discard a held event | When they are approved or withdrawn, or the key is released |
+| `kontor.discarded_events` | The events that two persons discarded, with the grounds and both persons | Never, for the application role |
 | `kontor.unreadable_records` | The records whose envelope could not be read, with the reason | Never, for the application role |
 
 The entries and the stored events are separate tables, because they live for different times and are written at different rates. Every consumed event writes an entry, and an entry is removed after days. A refused event is rare and is a record of the service that an operator reads long afterwards. One table for both would be as wide as an event in every row, and the removal of old entries would have to pass the refused events at every run.
 
-The generator for runtime tables writes the migration of the five tables, and the sketches of this section show its content.
+The generator for runtime tables writes the migration of the seven tables. The sketches of this section show the content of five of them, and `17-admin-package.md` shows the other two.
 
 ### The entries
 
@@ -79,7 +82,7 @@ create table kontor.refused_events (
 );
 ```
 
-The columns `partition` and `position` are the partition and the offset of the record, which name it in the broker for as long as the broker keeps it. The headers and the payload are stored as they were consumed, in the two arrays of the outbox table, so the classified fields of the payload stay encrypted and the header `traceparent` leads to the trace of the publisher.
+The index `refused_events_refused_at` on the tenant, the time and the place serves the list of an operator, because the table only grows. The columns `partition` and `position` are the partition and the offset of the record, which name it in the broker for as long as the broker keeps it. The headers and the payload are stored as they were consumed, in the two arrays of the outbox table, so the classified fields of the payload stay encrypted and the header `traceparent` leads to the trace of the publisher.
 
 The reason is the text that the business function passed to `runtime.Refuse`. It can quote a value of the event, so the package writes it to this table alone and to no log line, span or metric.
 
@@ -123,6 +126,10 @@ The order of the held events of a key is the order of their offsets, which the p
 
 The foreign key keeps the two tables together. PostgreSQL refuses a held event without the row of its key and the removal of a key that still has events, both with the code `23503`. The statements of the package do not rely on these refusals, and the section "Releasing a key" describes the lock that they use.
 
+### The requests and the discarded events
+
+The two tables for a discard are described in the section "Discarding an event" of `17-admin-package.md`, because the operator interface is their only user. A request refers to its held event by a foreign key, so PostgreSQL refuses to remove a held event that still has a request. The consumer never meets this refusal: it removes an event of a released key alone, and a release removes the request.
+
 ### The unreadable records
 
 A record without a readable envelope names neither a tenant nor an identifier, so it fits none of the other tables and gets one of its own.
@@ -155,6 +162,8 @@ Each table gives the application role the rights that its task needs and no othe
 | `kontor.refused_events` | Inserts and reads the events of its tenant | Nothing |
 | `kontor.held_keys` | Inserts, reads, updates and deletes the keys of its tenant | Reads the keys of every tenant |
 | `kontor.held_events` | Inserts, reads and deletes the events of its tenant | Nothing |
+| `kontor.discard_requests` | Inserts, reads and deletes the requests of its tenant | Nothing |
+| `kontor.discarded_events` | Inserts and reads the events of its tenant | Nothing |
 | `kontor.unreadable_records` | Nothing | Inserts the records, and does not read them |
 
 ```sql
@@ -198,6 +207,24 @@ create policy take on kontor.held_events for delete to incoming_payments_app
   using (tenant_id = current_setting('kontor.tenant', true));
 grant insert, select, delete on kontor.held_events to incoming_payments_app;
 
+alter table kontor.discard_requests enable row level security;
+alter table kontor.discard_requests force row level security;
+create policy request on kontor.discard_requests for insert to incoming_payments_app
+  with check (tenant_id = current_setting('kontor.tenant', true));
+create policy read on kontor.discard_requests for select to incoming_payments_app
+  using (tenant_id = current_setting('kontor.tenant', true));
+create policy remove on kontor.discard_requests for delete to incoming_payments_app
+  using (tenant_id = current_setting('kontor.tenant', true));
+grant insert, select, delete on kontor.discard_requests to incoming_payments_app;
+
+alter table kontor.discarded_events enable row level security;
+alter table kontor.discarded_events force row level security;
+create policy discard on kontor.discarded_events for insert to incoming_payments_app
+  with check (tenant_id = current_setting('kontor.tenant', true));
+create policy read on kontor.discarded_events for select to incoming_payments_app
+  using (tenant_id = current_setting('kontor.tenant', true));
+grant insert, select on kontor.discarded_events to incoming_payments_app;
+
 alter table kontor.unreadable_records enable row level security;
 alter table kontor.unreadable_records force row level security;
 create policy store on kontor.unreadable_records for insert to incoming_payments_app
@@ -205,9 +232,9 @@ create policy store on kontor.unreadable_records for insert to incoming_payments
 grant insert on kontor.unreadable_records to incoming_payments_app;
 ```
 
-A transaction without a tenant, which is the scope `Shared` of `db`, exists for three tasks that belong to no single tenant. The removal of old entries deletes the entries of every tenant, the consumer asks which keys of any tenant are released, and it stores the unreadable records. Such a transaction reads the tenant, the topic and the key of a held key and the identifier of an entry. It reads no payload, no header and no reason, because no policy of the two tables with events admits it. An unreadable record can belong to any tenant, so the application role cannot read the table at all.
+A transaction without a tenant, which is the scope `Shared` of `db`, exists for three tasks that belong to no single tenant. The removal of old entries deletes the entries of every tenant, the consumer asks which keys of any tenant are released, and it stores the unreadable records. Such a transaction reads the tenant, the topic and the key of a held key and the identifier of an entry. It reads no payload, no header and no reason, because no policy of the tables with events and requests admits it. An unreadable record can belong to any tenant, so the application role cannot read the table at all.
 
-The refused events are insert-only for the application role, like the events tables of `08-eventstore-package.md`. A refusal is a decision of the service about an event of another service, and the role that made it cannot change or remove the record of it afterwards.
+The refused and the discarded events are insert-only for the application role, like the events tables of `08-eventstore-package.md`. A refusal is a decision of the service about an event of another service, and the role that made it cannot change or remove the record of it afterwards.
 
 The trial and the job of the section "Tests" ran the statements of the table below as the application role.
 
@@ -227,7 +254,7 @@ The trial and the job of the section "Tests" ran the statements of the table bel
 
 ## Interface
 
-The interface has one type with eight methods, of which the consumer calls seven and the operator interface one. The sketch shows it.
+The interface has one type with sixteen methods, of which the consumer calls seven and the operator interface nine. The first sketch shows the methods of the consumer.
 
 ```go
 // Event is a record of the broker as a consumer received it.
@@ -275,9 +302,6 @@ func (i *Inbox) Refuse(ctx context.Context, tx db.Tx, e Event, reason string) (b
 // failed, and it stores e as the first held event of the key.
 func (i *Inbox) Hold(ctx context.Context, tx db.Tx, e Event, reason string) (bool, error)
 
-// Release lets the held events of a key be handled.
-func (i *Inbox) Release(ctx context.Context, tx db.Tx, topic string, key []byte) (bool, error)
-
 // Released returns keys that are released and still have a hold.
 func (i *Inbox) Released(ctx context.Context, tx db.Tx) ([]Key, error)
 
@@ -292,19 +316,94 @@ func (i *Inbox) Unreadable(ctx context.Context, tx db.Tx, r Event, reason string
 func (i *Inbox) Prune(ctx context.Context, pool *db.Pool, age time.Duration) (int64, error)
 ```
 
+The methods for an operator name a stored event by its place, and a list goes on behind the time and the place of its last entry.
+
+```go
+// Place names a stored event of a tenant by its place in the broker.
+type Place struct {
+	Topic     string
+	Partition int32
+	Offset    int64
+}
+
+// Page is the time and the place of the last entry of a list, behind which
+// the next page begins.
+type Page struct {
+	Time  time.Time
+	Place Place
+}
+
+// Request is the request of a person to discard a held event.
+type Request struct {
+	ID      uuid.UUID
+	Grounds string
+	Person  string
+	Time    time.Time
+}
+
+// Held is a key with its first event and the number of all its events.
+type Held struct {
+	Event    Event
+	Reason   string
+	Released bool
+	Time     time.Time
+	Waiting  int64
+	Request  *Request
+}
+
+type Refused struct {
+	Event  Event
+	Reason string
+	Time   time.Time
+}
+
+type Discarded struct {
+	Event      Event
+	Reason     string
+	Request    Request
+	ApprovedBy string
+	Time       time.Time
+}
+
+var ErrMissing, ErrReleased, ErrNotFirst, ErrRequested error
+
+func (i *Inbox) ListHeld(ctx context.Context, tx db.Tx, after Page) ([]Held, error)
+func (i *Inbox) ListRefused(ctx context.Context, tx db.Tx, before Page) ([]Refused, error)
+func (i *Inbox) ListDiscarded(ctx context.Context, tx db.Tx, before Page) ([]Discarded, error)
+
+// Find returns the held, refused or discarded event at p with its payload.
+func (i *Inbox) Find(ctx context.Context, tx db.Tx, p Place) (Event, bool, error)
+
+// Release lets the events of a key be handled whose first one is at p.
+func (i *Inbox) Release(ctx context.Context, tx db.Tx, p Place) (Event, error)
+
+// RequestDiscard stores the request of a person to discard the event at p.
+func (i *Inbox) RequestDiscard(ctx context.Context, tx db.Tx, p Place, person, grounds string) (Event, error)
+
+// Requested returns a request with its event.
+func (i *Inbox) Requested(ctx context.Context, tx db.Tx, id uuid.UUID) (Event, Request, error)
+
+// WithdrawDiscard removes a request.
+func (i *Inbox) WithdrawDiscard(ctx context.Context, tx db.Tx, id uuid.UUID) (Event, error)
+
+// ApproveDiscard moves the event of a request to the discarded events.
+func (i *Inbox) ApproveDiscard(ctx context.Context, tx db.Tx, id uuid.UUID, person string) (Event, error)
+```
+
 `New` registers the metrics of the package, and the generated `main.go` calls it once for a process of the role `consumer` and once for a process that serves the operator interface. The package reads no setting of the environment, because the transaction that it receives already names the database and the tenant.
 
 Every method except `Released`, `Unreadable` and `Prune` needs a transaction of a tenant, which the consumer opens with the tenant of the envelope. The statements take the tenant from the setting of the transaction, as the statements of `outbox` and `eventstore` do, so a caller cannot name another tenant. In a transaction of the scope `Shared` the insert of an entry is refused by PostgreSQL, and `Accept` returns that error.
 
 An `Event` that `Take` returned differs from one that the consumer read from the broker. It has its entry and its row in the held events already, so `Refuse` and `Hold` change that row and insert nothing. The event carries this in a field that is not exported, and the consumer therefore handles both kinds of event with the same code after the first step.
 
-Four values are fixed in the package and are no settings.
+Five values are fixed in the package and are no settings.
 
 | Value | Fixed at |
 | --- | --- |
-| Names of the schema and the tables | `kontor.inbox`, `kontor.refused_events`, `kontor.held_keys`, `kontor.held_events` and `kontor.unreadable_records` |
+| Names of the schema and the tables | `kontor.inbox`, `kontor.refused_events`, `kontor.held_keys`, `kontor.held_events`, `kontor.discard_requests`, `kontor.discarded_events` and `kontor.unreadable_records` |
 | Largest number of entries that one transaction removes | 10,000 |
 | Largest number of keys that `Released` returns | 100 |
+| Largest number of entries on a page of a list, the constant `PageSize` | 100 |
 | States of a key | `held` and `released` |
 
 ## The outcome of an event
@@ -439,14 +538,18 @@ A held key is released by an operator and emptied by the consumer, and the three
 
 ```sql
 -- name: InboxRelease :exec
+with request as (
+  delete from kontor.discard_requests
+  where tenant_id = current_setting('kontor.tenant', true) and topic = $1 and key = $2
+)
 update kontor.held_keys set state = 'released', released_at = clock_timestamp()
-where tenant_id = current_setting('kontor.tenant', true) and topic = $1 and key = $2 and state = 'held'
+where tenant_id = current_setting('kontor.tenant', true) and topic = $1 and key = $2
 
 -- name: InboxReleased :many
 select tenant_id, topic, key from kontor.held_keys where state = 'released' order by released_at limit $1
 ```
 
-`Release` changes the state and handles no event. The operator interface runs in a process that has no consumer, and the business functions with their interceptors belong to the role `consumer`. The operator interface calls `Release` in the transaction in which it writes its audit record.
+`Release` changes the state and handles no event. It receives the place of an event, and it runs its statement after the checks of the section "Serving an operator", which make sure that the key is held and that the event is its first one. The statement also removes a request to discard that event. The operator interface runs in a process that has no consumer, and the business functions with their interceptors belong to the role `consumer`. The operator interface calls `Release` in the transaction in which it writes its audit record.
 
 `Released` is how a consumer learns of a release. The consumer calls it every 10 seconds, in a transaction of the scope `Shared`, because it does not know which tenants have held keys. It receives at most 100 keys, the one that was released first at the head, and it empties each of them in transactions of the key's tenant.
 
@@ -480,6 +583,53 @@ The third statement runs when the key has no event left. It removes the row of t
 
 The business function of a held event can refuse the event or fail again, and the consumer then calls `Refuse` or `Hold` with the event that `Take` returned, as the two sections above describe. After a refusal the key stays released. After a failure the key is held again, `Released` no longer returns it, and an operator has to release it once more.
 
+## Serving an operator
+
+The operator interface calls eight methods besides `Release`: three lists, two reads of one event, and the three steps of a discard. `17-admin-package.md` gives the reasons for the rules, and this section describes how the statements keep them.
+
+A list returns at most 100 entries in the order of a time and, for equal times, of the place. The held keys begin with the one that was held first, and the refused and the discarded events with the latest one. The next page begins behind the time and the place of the last entry, so an entry that is added or removed in the meantime moves no other entry to another page. A held key appears with its first event, because that is the one on which the business function failed. The events of a list carry their headers and no payload, which `Find` returns for one event.
+
+`Release`, `RequestDiscard` and `ApproveDiscard` make the same checks before they change a row.
+
+1. They read the event, or the request with its event, to learn the key.
+2. They lock the row of the key with the statement `InboxLock` of `Take`.
+3. They read the first event of the key in a statement of its own, which sees what was committed during the wait for the lock.
+
+The checks end with one of three errors, and the request has a fourth one.
+
+| Error | State |
+| --- | --- |
+| `ErrMissing` | The event is not held, or the request does not exist |
+| `ErrReleased` | The key is released, so a consumer can be handling the event |
+| `ErrNotFirst` | Another event of the key comes before the named one |
+| `ErrRequested` | The discard of the event is requested already |
+
+`ApproveDiscard` moves the event in one statement after the checks. The statement deletes the request and the event and inserts the discarded event with the reason of the hold, the grounds and both persons.
+
+```sql
+-- name: InboxDiscard :exec
+with request as (
+  delete from kontor.discard_requests where tenant_id = current_setting('kontor.tenant', true) and id = $1
+  returning tenant_id, topic, key, partition, position, grounds, requested_by, requested_at
+), event as (
+  delete from kontor.held_events e using request r
+  where e.tenant_id = r.tenant_id and e.topic = r.topic and e.key = r.key and e.partition = r.partition and e.position = r.position
+  returning e.tenant_id, e.topic, e.partition, e.position, e.event_id, e.key, e.header_names, e.header_values, e.payload,
+    r.grounds, r.requested_by, r.requested_at
+)
+insert into kontor.discarded_events (tenant_id, topic, partition, position, event_id, key, header_names, header_values, payload,
+  reason, grounds, requested_by, requested_at, approved_by)
+select tenant_id, topic, partition, position, event_id, key, header_names, header_values, payload,
+  h.reason, grounds, requested_by, requested_at, $2
+from event join kontor.held_keys h using (tenant_id, topic, key)
+```
+
+A second statement removes the row of the key when no event is left. The entry of a discarded event stays, so the event is a repeat when the broker delivers it again.
+
+`WithdrawDiscard` deletes the request in one statement and locks no key. It changes neither the key nor the event, and a withdrawal and an approval at the same time both delete the same row, so the second one finds no request.
+
+The package compares no persons. `Requested` returns the request with its person, and `admin` decides whether the person of the approval may approve it, because that rule depends on the provider of both. The check of the table refuses the same person in any case, with the code `23514`.
+
 ## Storing an unreadable record
 
 `Unreadable` stores a record in one statement, which runs in a transaction of the scope `Shared`.
@@ -512,7 +662,7 @@ The age has to exceed the longest time for which a record stays in any topic tha
 
 The age is an argument and no value of the package, because it follows from the settings of the topics. The service generator writes an age of 15 days into `main.go`, and the deployment generator of step 5 writes settings whose sum does not exceed fourteen days. The consumer of `events` calls `Prune` once an hour.
 
-The refused events, the held keys, the held events and the unreadable records are not pruned. A held event waits until an operator acts, however long that takes, and its entry can be removed before, because the broker no longer holds the record by then.
+The other six tables are not pruned. A held event waits until an operator acts, however long that takes, and its entry can be removed before, because the broker no longer holds the record by then.
 
 ## What the trial measured
 
@@ -538,7 +688,7 @@ PostgreSQL does not use the index for a comparison with `clock_timestamp()`, bec
 
 ## Telemetry
 
-The package reports its work with six metrics and creates no span of its own. Its thirteen statements run on the transaction of `db`, which creates a span for each of them under the name in its first line, so a trace shows how long an event waited for another transaction with the same entry or for the lock of its key.
+The package reports its work with six metrics and creates no span of its own. Its twenty-four statements run on the transaction of `db`, which creates a span for each of them under the name in its first line, so a trace shows how long an event waited for another transaction with the same entry or for the lock of its key.
 
 | Metric | Kind | Value | Attributes |
 | --- | --- | --- | --- |
@@ -552,7 +702,7 @@ The package reports its work with six metrics and creates no span of its own. It
 - **`topic`** is the topic of the event. A service consumes the topics of its manifest, which are few.
 - **`outcome`** is `fresh`, `repeat` or `queued`.
 
-A call counts when its statements succeeded, whether or not its transaction commits afterwards. The counts of the refused events, of the holds and of the unreadable records are the values that an alert on each of them needs. The share of repeats among the accepted events shows a relay or a consumer that delivers events again. The identifier and the key of an event and the reason of a refusal are no attributes and appear in no log line of the package, as the rules of `04-telemetry-package.md` demand.
+A call counts when its statements succeeded, whether or not its transaction commits afterwards. The counts of the refused events, of the holds and of the unreadable records are the values that an alert on each of them needs. The share of repeats among the accepted events shows a relay or a consumer that delivers events again. The identifier and the key of an event and the reason of a refusal are no attributes and appear in no log line of the package, as the rules of `04-telemetry-package.md` demand. The methods for an operator have no metric here, because `admin` counts the requests that it answers.
 
 ## What the environment provides
 
@@ -561,16 +711,16 @@ The package needs three things from the environment, and the local environment p
 | Need | Provided by | In the local environment |
 | --- | --- | --- |
 | PostgreSQL behind the pooler, as `05-db-package.md` describes | The chart `platform` | Present |
-| The five tables in the schema `kontor`, with their policies and rights | The generator for runtime tables | Missing outside of a run of `check.sh`, whose job of the migration certificate applies the generated migrations |
+| The seven tables in the schema `kontor`, with their policies and rights | The generator for runtime tables | Missing outside of a run of `check.sh`, whose job of the migration certificate applies the generated migrations |
 | Topics whose records leave the broker before the age that `main.go` names | The deployment generator of step 5 | Not needed for the test, which consumes no topic |
 
 ## Tests
 
 The package is tested in two ways, as the earlier packages are, because the choice and the order of its statements can be tested without a database and their effect only against PostgreSQL.
 
-The first group of tests needs no environment and uses the stand-in for the pooler of `db/dbtest`, which answers from a script. The stand-in gained two abilities for these tests: an answer names the number of rows that a statement changed, and a statement other than a select returns rows when its shape has columns. The tests cover the outcome of `Accept` for each pair of answers of its first statement and for a hold that ended before the second, the statement that `Refuse` and `Hold` choose for an event from the broker and for an event that `Take` returned, the four courses of `Take`, the keys that `Released` returns, the statement of `Unreadable`, the batches of `Prune` and the value of each metric.
+The first group of tests needs no environment and uses the stand-in for the pooler of `db/dbtest`, which answers from a script. The stand-in gained two abilities for these tests: an answer names the number of rows that a statement changed, and a statement other than a select returns rows when its shape has columns. The tests cover the outcome of `Accept` for each pair of answers of its first statement and for a hold that ended before the second, the statement that `Refuse` and `Hold` choose for an event from the broker and for an event that `Take` returned, the four courses of `Take`, the lists with and without a page before them, each course of the four actions of an operator with its error, the keys that `Released` returns, the statement of `Unreadable`, the batches of `Prune` and the value of each metric.
 
-The stand-in runs no SQL, so the second group shows what the statements do. It runs in the local environment as the job `check-runtime-inbox` of the chart `check`, under the service account `incoming-payments`, with a program of the folder `deploy/inbox/`. The job of the migration certificate creates the five tables with the generated migrations, and `check.sh` removes them with the schema at its end. The package is complete when the job shows ten things, and the job shows all ten in the local environment.
+The stand-in runs no SQL, so the second group shows what the statements do. It runs in the local environment as the job `check-runtime-inbox` of the chart `check`, under the service account `incoming-payments`, with a program of the folder `deploy/inbox/`. The job of the migration certificate creates the seven tables with the generated migrations, and `check.sh` removes them with the schema at its end. The program uses two tenants of its own, because its events have no envelope and the operator interface could not list them. The package is complete when the job shows fourteen things, and the job shows all fourteen in the local environment.
 
 1. An event is fresh once for a tenant and a topic and a repeat afterwards, an entry is rolled back with its transaction, and a transaction without a tenant gets an error.
 2. Of two transactions that accept one event, the second waits for the end of the first. It finds a repeat after a commit and a fresh event after a rollback.
@@ -580,42 +730,48 @@ The stand-in runs no SQL, so the second group shows what the statements do. It r
 6. A held event that is refused moves to the refused events, and a held event that fails holds its key again.
 7. The application role can neither change an entry or a refused event nor delete a refused event, a tenant deletes no entry, a hold with events is not removed, and a transaction without a tenant reads the held keys and no stored event.
 8. An unreadable record is stored once by a transaction without a tenant. A tenant cannot store one, and the application role cannot read them.
-9. The removal of old entries removes 10,500 of them in two batches and leaves the younger ones.
-10. Jaeger holds the spans of the thirteen statements in the traces of their transactions, and Prometheus holds the counters of the package with the numbers that the program counted itself.
+9. A request names the first event of a held key, and only another person approves it. A discarded event leaves its key held for the later events, and the discard of the last one ends the hold.
+10. An approval waits for a transaction that releases the key and discards nothing afterwards.
+11. A tenant lists and finds its held, refused and discarded events and none of another tenant, and the pages of a list hold each entry once.
+12. The application role can neither change a request or a discarded event nor delete a discarded event. A request needs a held event of the tenant and exists once, and an event with a request is not removed.
+13. The removal of old entries removes 10,500 of them in two batches and leaves the younger ones.
+14. Jaeger holds the spans of the twenty-four statements in the traces of their transactions, and Prometheus holds the counters of the package with the numbers that the program counted itself.
 
 ## Not part of the package
 
 The following parts concern a consumed event and belong elsewhere.
 
 - **The consumer.** The package `events` reads the records, decodes the envelope with the identifier and the tenant, calls the business function, counts the attempts and decides when to call `Refuse`, `Hold`, `Released`, `Unreadable` and `Prune`.
-- **The operator interface.** The package `admin` of step 4 verifies the person, calls `Release` and writes the audit record. The lists of the refused events and of the held events that the command `kontor events` shows, and the discarding of a held event with the approval of a second operator, are designed with it. They add statements to this package, and the policies of this document already admit the reads.
+- **The operator interface.** The package `admin` of step 4, which `17-admin-package.md` describes, verifies the person, compares the two persons of a discard, calls the methods of this package and writes the audit record.
 - **The alerts.** The package publishes the counters, and the first version has no component that evaluates them.
 - **The migrations of the tables.** The generator for runtime tables writes them.
 - **The settings of the topics.** The deployment generator of step 5 writes the times for which a topic keeps its records.
 
 ## Decisions
 
-Eighteen decisions shape the package. The table states each choice, and the named section describes it.
+Twenty decisions shape the package. The table states each choice, and the named section describes it.
 
 | Decision | Choice | Section |
 | --- | --- | --- |
 | Recognition of a repeat | An entry of the inbox, and no cause in the event store | Task |
-| Tables | Five, with the entries apart from the stored events | The tables |
+| Tables | Seven, with the entries apart from the stored events | The tables |
 | Key of an entry | The tenant, the topic and the identifier that the publisher gave the event | The entries |
 | Place of a stored event | The partition and the offset of its record, which are the primary key of a refused event and the order of the held events | The refused events |
 | Stored record | The key, the headers and the payload as they were consumed | The refused events |
 | Held key | A row with the state `held` or `released`, to which its events refer by a foreign key | The held keys and the held events |
 | Unreadable record | A table without a tenant, which the application role cannot read | The unreadable records |
-| Rights | No update of an entry, insert and read alone on the refused events, and no access to a stored event without a tenant | The policies and the rights |
-| Interface | One type with eight methods on a transaction of the caller | Interface |
+| Rights | No update of an entry, insert and read alone on the refused and the discarded events, and no access to a stored event without a tenant | The policies and the rights |
+| Interface | One type with sixteen methods on a transaction of the caller | Interface |
 | Event from the held events | The same type as an event from the broker, with a field that is not exported | Interface |
 | Entry of an event | Inserted by the statement that stores its outcome, so an event has one outcome | The outcome of an event |
 | Event of a held key | Stored by a second statement that locks the row of the key | Accepting an event |
 | Event without a key | Holds no other event | Accepting an event |
 | Release | A change of the state by the operator interface, and the handling by the consumer | Releasing a key |
 | Taking a held event | A lock on the row of the key, then the removal of the first event in the transaction of the business function | Releasing a key |
+| Action of an operator | A lock on the row of the key, then a check that the key is held and the named event is its first one | Serving an operator |
+| Page of a list | At most 100 entries behind the time and the place of the last one | Serving an operator |
 | Old entries | Removed in batches of 10,000 by their age, which the caller names | Removing old entries |
-| Telemetry | Six counters, and the spans of `db` for the thirteen statements | Telemetry |
+| Telemetry | Six counters, and the spans of `db` for the twenty-four statements | Telemetry |
 | Tests | The stand-in for the pooler and a job in the environment, and no PostgreSQL for `go test` | Tests |
 
 ## Open points
@@ -623,7 +779,8 @@ Eighteen decisions shape the package. The table states each choice, and the name
 The following points are known and not solved by the design of the package.
 
 - **The age of an entry.** `main.go` passes 15 days, and nothing compares this age with the topics yet. The deployment generator has to set `retention.ms` and `segment.ms` for every topic to a sum of at most fourteen days.
-- **The reads and the discarding of the operator.** The package has no statement that lists the refused events, the held events or the unreadable records and none that discards a held event. The design of `admin` adds them, with the rule that a second operator approves a discard.
+- **The unreadable records.** No statement lists them, and the application role cannot read them.
+- **The reason of an event without a key.** Events without a key share one row of `kontor.held_keys`, which holds the reason of the last failure. When two of them wait, the first one appears in the list and in a discard with the reason of the other.
 - **The number of held keys.** The package counts the holds as they happen, and no metric states how many keys are held at a moment. That number needs a read across all tenants, which the consumer could make with its call of `Released`.
 - **The refused events of past years.** A refused event is never removed, and the application role cannot remove it. How long a refusal has to be kept, and who removes it, is not decided.
 - **A held event whose keys are destroyed.** The classified fields of a held event are encrypted under the key of their year. An event that waits until that key is destroyed cannot be handled any more, which is years after the hold.

@@ -106,7 +106,7 @@ Classified fields of an event are stored encrypted, as they are published. When 
 
 Three kinds of table of a service hold no state of an aggregate and are written as before.
 
-- **The tables of the runtime library.** The outbox, the five tables of the inbox and the job runs are working tables of the framework.
+- **The tables of the runtime library.** The outbox, the seven tables of the inbox and the job runs are working tables of the framework.
 - **The audit log.** An audit record names who did what and with which outcome, and it is written for a refused change and for an action of an operator as well. An event states what changed. Both are written in the transaction of the change.
 - **Tables that the service only reads.** A table of reference data that a migration fills belongs to no aggregate.
 

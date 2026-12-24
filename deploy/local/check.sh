@@ -15,17 +15,19 @@
 # administrator of the database alters afterwards, that a process with the
 # runtime package fieldcrypt stores classified values encrypted through the
 # generated aggregate and queries and reads them with keys of Vault, that a
-# process with the runtime package inbox recognises a
-# repeated event and stores the refused and the held ones, that a process with
-# the runtime package events hands each event of a topic to its business
-# function once and in order, that a process with the runtime package jobs runs
-# each job once per interval and tenant, that the generated program of
-# incoming-payments handles events, runs its job and publishes in several
-# replicas, that its role api answers the calls of the service gateway while
-# its replicas are added and replaced, that a person who logs in at Keycloak
-# gets a token that follows the rules for OIDC providers, and that a process
-# with the runtime package oidc accepts this person and refuses what breaks a
-# rule.
+# process with the runtime package inbox recognises a repeated event, stores
+# the refused and the held ones and discards a held one with the approval of a
+# second person, that a process with the runtime package events hands each
+# event of a topic to its business function once and in order, that a process
+# with the runtime package jobs runs each job once per interval and tenant,
+# that the generated program of incoming-payments handles events, runs its
+# job and publishes in several replicas, that its role api answers the calls
+# of the service gateway while its replicas are added and replaced, that a
+# person who logs in at Keycloak gets a token that follows the rules for OIDC
+# providers, that a process with the runtime package oidc accepts this person
+# and refuses what breaks a rule, and that two operators release a held key and
+# discard a held event with the command kontor, which reaches the role admin of
+# the generated program through the entry point.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -110,13 +112,14 @@ audit_topic=kafkatopic/kontor.audit.incoming-payments
 kubectl get "$audit_topic" -n kontor-platform -o yaml | kubectl replace --force -f - >/dev/null
 kubectl wait "$audit_topic" -n kontor-platform --for=condition=Ready --timeout=1m >/dev/null
 kubectl delete job check-runtime-eventstore check-runtime-audit check-runtime-fieldcrypt check-runtime-events check-runtime-service-publish check-runtime-service check-runtime-rpc \
+  check-runtime-admin-publish check-runtime-admin \
   -n kontor --ignore-not-found --wait >/dev/null
 drop_tables
 
 # The jobs have no access to the Kubernetes API. Each change that a job needs
 # therefore waits for the line of the check before it.
 after() {
-  local deadline=$((SECONDS + 600))
+  local deadline=$((SECONDS + 900))
   until kubectl logs -n kontor "job/check-runtime-$1" 2>/dev/null | grep -q "$2"; do
     [ "$SECONDS" -lt "$deadline" ] || return 1
     sleep 1
@@ -197,16 +200,41 @@ login() {
 login_output=$(mktemp)
 login >"$login_output" 2>&1 &
 login=$!
+
+# The operators work outside of the cluster, as persons do. The container is on
+# the network of this machine and reaches the port of k3d.yaml. The name of
+# Keycloak leads to a relay of the program login there, which reads the
+# handshakes of the command. The image is the one of the node, because it
+# exists on this machine.
+run=$(date +%s)
+outside=$(mktemp -d)
+(cd "$here/../login" && CGO_ENABLED=0 go build -o "$outside/" .)
+(cd "$here/../../command" && CGO_ENABLED=0 go build -o "$outside/" ./kontor)
+operate() {
+  after admin "the payment arrives after the first event of its screening is held"
+  KEYCLOAK_ADMIN=$(admin username) KEYCLOAK_ADMIN_PASSWORD=$(admin password) \
+    docker run --rm --network host --add-host keycloak.kontor-platform.svc:127.0.0.2 \
+      --user "$(id -u):$(id -g)" --tmpfs /tmp -v "$outside:/programs:ro" -v "$(realpath "$here/../../reference"):/project:ro" \
+      -e KEYCLOAK_ADMIN -e KEYCLOAK_ADMIN_PASSWORD --entrypoint /programs/login \
+      "$(docker inspect -f '{{.Config.Image}}' "$node")" -ca /project/environments/local.pem -address 127.0.0.1:8443 \
+      -issuer https://keycloak.kontor-platform.svc:8443/realms/kontor \
+      -kontor /programs/kontor -project /project -run "$(printf %08x "$run")" -relay 127.0.0.2:8443
+}
+operate_output=$(mktemp)
+operate >"$operate_output" 2>&1 &
+operate=$!
 helm install check "$charts/check" --namespace kontor \
   --set images.vault="$(image vault vault-0)" \
   --set images.postgresql="$(image kontor-platform postgresql-1)" \
   --set images.kafka="$(image kontor-platform kontor-node-0)" \
   --set images.flyway="$flyway_image" \
   --set gatewayDataKey="$gateway_data_key" \
-  --set-string run="$(date +%s)" \
+  --set-string run="$run" \
   --set-file opensslConfig=<(kubectl get configmap openssl -n kontor-platform -o jsonpath='{.data.openssl\.cnf}') \
   --wait --wait-for-jobs --timeout 10m >/dev/null || status=1
 kill "$changes" "$alterations" 2>/dev/null || true
+# Without the job admin nothing starts the operators.
+[ "$status" = 0 ] || kill "$operate" 2>/dev/null || true
 
 for job in $(kubectl get jobs -n kontor -o name); do
   kubectl logs -n kontor "$job" --all-containers
@@ -234,7 +262,8 @@ else
 fi
 
 wait "$login" || status=1
-cat "$login_output"
-rm "$login_output"
+wait "$operate" || status=1
+cat "$login_output" "$operate_output"
+rm -r "$login_output" "$operate_output" "$outside"
 
 exit "$status"

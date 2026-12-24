@@ -15,6 +15,11 @@ registry:
 keycloak:
   replicas: 1
 
+entryPoint:
+  replicas: 1
+  # k3d.yaml leads a port of the machine to this one.
+  nodePort: 30443
+
 telemetry:
   collector:
     replicas: 1

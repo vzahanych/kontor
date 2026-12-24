@@ -241,6 +241,15 @@ func headers(e Event) ([]string, [][]byte) {
 	return names, values
 }
 
+// fromColumns returns the headers that two columns of a table hold.
+func fromColumns(names []string, values [][]byte) []outbox.Header {
+	headers := make([]outbox.Header, len(names))
+	for i, name := range names {
+		headers[i] = outbox.Header{Name: name, Value: values[i]}
+	}
+	return headers
+}
+
 // column returns the value of a column that holds no NULL. pgx writes a nil
 // slice as NULL.
 func column(value []byte) []byte {

@@ -110,7 +110,8 @@ func (s *Service) HasRole() bool {
 
 // Roles returns the roles of the program as its usage names them. Each
 // service with a database has a relay, which seals its audit records, and jobs,
-// which verify them.
+// which verify them. A service that consumes events has the role admin for the
+// events that it could not handle.
 func (s *Service) Roles() string {
 	var roles []string
 	if len(s.Served) > 0 {
@@ -119,7 +120,11 @@ func (s *Service) Roles() string {
 	if len(s.Consumed) > 0 {
 		roles = append(roles, "consumer")
 	}
-	return strings.Join(append(roles, "relay", "jobs"), "|")
+	roles = append(roles, "relay", "jobs")
+	if len(s.Consumed) > 0 {
+		roles = append(roles, "admin")
+	}
+	return strings.Join(roles, "|")
 }
 
 // Topics returns the consumed events by their topics.

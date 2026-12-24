@@ -32,7 +32,9 @@ run: ""
 # jobs of the program service come last, because the roles that they test share
 # the consumer group and the outbox with the programs before them. The job rpc
 # follows them, because it replaces the replicas of a role and reads a payment
-# that the job service-publish has published.
+# that the job service-publish has published. The job admin releases a key that
+# the job service has seen held, after admin-publish has published the payment
+# that the held events miss.
 programs:
   - name: identity
   - name: db
@@ -69,9 +71,18 @@ programs:
     program: service
     args: [call, "{{ .Values.run }}"]
     identity: gateway
+  - name: admin-publish
+    hook: 5
+    program: service
+    args: [publish-late, "{{ .Values.run }}"]
+    identity: gateway
+  - name: admin
+    hook: 6
+    program: service
+    args: [admin, "{{ .Values.run }}"]
 
 # The roles of the generated program of incoming-payments, which run while the
-# three jobs of the program service test them.
+# five jobs of the program service test them.
 roles:
   - name: api
     replicas: 2
@@ -80,6 +91,8 @@ roles:
   - name: relay
     replicas: 1
   - name: jobs
+    replicas: 2
+  - name: admin
     replicas: 2
 
 # Each identity is a service account that requests the certificate of the same

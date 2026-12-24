@@ -68,7 +68,7 @@ func TestServicesCompile(t *testing.T) {
 		"services/reader/internal/logic/onaccountopenedv2.go": "OnAccountOpenedV2(ctx context.Context, tx *gen.Tx, e *ledgerv2.AccountOpened) error",
 		"services/timer/internal/gen/service.go":              `{Name: "poll", Every: 90 * time.Second,`,
 		"services/timer/cmd/timer/main.go":                    `" relay|jobs"`,
-		"services/reader/cmd/reader/main.go":                  `" consumer|relay|jobs"`,
+		"services/reader/cmd/reader/main.go":                  `" consumer|relay|jobs|admin"`,
 		"services/entry/cmd/entry/main.go":                    `Aggregates: []string{"account"},`,
 		"services/clock/cmd/clock/main.go":                    `" api|relay|jobs"`,
 		"services/entry/internal/gen/service.go":              `query(s, "ledger.v2.LedgerService/GetAccount", []string{"reader", "timer"}, s.logic.GetAccountV2)`,

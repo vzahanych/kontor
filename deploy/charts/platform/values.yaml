@@ -56,6 +56,18 @@ keycloak:
   # The connections of one Keycloak pod to PostgreSQL.
   pool: 20
 
+# The address on which persons reach the operator interfaces of the services
+# and Keycloak from outside the cluster.
+entryPoint:
+  # The digest names one build, because the tag moves with every rebuild.
+  image: docker.io/library/nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+  replicas: 2
+  # The namespace of the services.
+  services: kontor
+  # The port on every node of a cluster that has no load balancer. Without it
+  # the Service asks the cluster for one.
+  nodePort: null
+
 # Services send metrics and traces to the collector, and an agent on every node
 # sends it the logs of all containers. The collector passes metrics to
 # Prometheus, traces to Jaeger and logs to Loki.

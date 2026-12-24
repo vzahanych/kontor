@@ -6,6 +6,7 @@ go 1.27.5
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/twmb/franz-go v1.22.4
 	go.opentelemetry.io/otel/trace v1.48.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
@@ -31,7 +32,6 @@ require (
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/pierrec/lz4/v4 v4.1.34 // indirect
-	github.com/twmb/franz-go v1.22.4 // indirect
 	github.com/twmb/franz-go/pkg/kmsg v1.15.2 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
 	go.opentelemetry.io/contrib/instrumentation/runtime v0.73.0 // indirect

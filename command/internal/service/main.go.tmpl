@@ -12,7 +12,9 @@ import (
 	"os"
 	"sync"
 	"time"
-
+{{if .Consumed}}
+	"kontor/runtime/admin"
+{{- end}}
 	"kontor/runtime/audit"
 	"kontor/runtime/db"
 {{- if .Consumed}}
@@ -54,6 +56,9 @@ func main() {
 {{- end}}
 		"relay": runRelay,
 		"jobs": runJobs,
+{{- if .Consumed}}
+		"admin": runAdmin,
+{{- end}}
 	}
 	if len(os.Args) != 2 || roles[os.Args[1]] == nil {
 		fmt.Fprintln(os.Stderr, "usage: "+service+" {{.Roles}}")
@@ -198,3 +203,18 @@ func runJobs(ctx context.Context, id *identity.Identity, pool *db.Pool, ready fu
 	scheduler.Run(ctx)
 	return nil
 }
+{{- if .Consumed}}
+
+func runAdmin(ctx context.Context, id *identity.Identity, pool *db.Pool, ready func()) error {
+	in, err := inbox.New()
+	if err != nil {
+		return err
+	}
+	server, err := admin.Open(id, pool, in, admin.Config{Service: service})
+	if err != nil {
+		return err
+	}
+	ready()
+	return server.Run(ctx)
+}
+{{- end}}

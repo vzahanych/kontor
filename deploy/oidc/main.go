@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -29,7 +28,6 @@ import (
 const (
 	service  = "incoming-payments"
 	keycloak = "keycloak.kontor-platform.svc"
-	loki     = "loki.kontor-platform.svc"
 	port     = "8443"
 	// provider is the name in the settings of the chart check.
 	provider = "staff"
@@ -195,33 +193,19 @@ func (s *server) counted(id *identity.Identity, host string) error {
 }
 
 func (s *server) logged(id *identity.Identity, host string) error {
-	body, err := report.Read(id, loki, "3100", "/loki/api/v1/query_range", url.Values{
-		"query": {fmt.Sprintf(`{k8s_namespace_name="kontor", k8s_pod_name=%q}`, host)}, "limit": {"5000"},
-	})
+	lines, err := report.Lines(id, host)
 	if err != nil {
 		return err
 	}
-	var answer struct {
-		Data struct {
-			Result []struct {
-				Values [][2]string `json:"values"`
-			} `json:"result"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(body), &answer); err != nil {
-		return err
-	}
 	refusals := 0
-	for _, stream := range answer.Data.Result {
-		for _, value := range stream.Values {
-			// Every token and every proof begins with the encoded form of
-			// the characters {".
-			if strings.Contains(value[1], "eyJ") {
-				return errors.New("a line holds a token")
-			}
-			if strings.Contains(value[1], `"msg":"request of a person refused"`) {
-				refusals++
-			}
+	for _, line := range lines {
+		// Every token and every proof begins with the encoded form of the
+		// characters {".
+		if strings.Contains(line, "eyJ") {
+			return errors.New("a line holds a token")
+		}
+		if strings.Contains(line, `"msg":"request of a person refused"`) {
+			refusals++
 		}
 	}
 	if want := s.outcomes[outcome{provider, "refused"}] + s.outcomes[outcome{"other", "refused"}]; refusals != want {

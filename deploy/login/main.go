@@ -1,6 +1,7 @@
-// Command login tests the Keycloak realm of an environment and the runtime
-// package oidc. It creates persons, logs in as them, examines the access
-// tokens and sends requests with them to the program oidc.
+// Command login tests the Keycloak realm of an environment and what a service
+// does with its persons. With the address of the program oidc it logs in,
+// examines the access tokens and sends requests with them to that program.
+// With the command kontor it is the browser and the keyboard of two operators.
 package main
 
 import (
@@ -31,6 +32,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -112,6 +114,7 @@ func (r *refusal) Error() string {
 }
 
 type person struct {
+	id       string
 	name     string
 	password string
 	// secret is the key of the one-time codes.
@@ -144,8 +147,14 @@ func main() {
 	address := flag.String("address", "", "host:port at which the provider is reached")
 	issuer := flag.String("issuer", "", "issuer of the realm, https://HOST/realms/NAME")
 	service := flag.String("service", "", "host:port at which the program oidc is reached")
+	var p project
+	flag.StringVar(&p.command, "kontor", "", "file of the command kontor")
+	flag.StringVar(&p.folder, "project", "", "folder of the project in which the command runs")
+	flag.StringVar(&p.run, "run", "", "beginning of the payment identifiers of the run")
+	relayed := flag.String("relay", "", "host:port at which the command reaches the provider")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: login -ca FILE -address HOST:PORT -issuer URL -service HOST:PORT")
+		fmt.Fprintln(os.Stderr, "       login -ca FILE -address HOST:PORT -issuer URL -kontor FILE -project FOLDER -run TEXT -relay HOST:PORT")
 		fmt.Fprintln(os.Stderr, "KEYCLOAK_ADMIN and KEYCLOAK_ADMIN_PASSWORD name the administrator.")
 		flag.PrintDefaults()
 	}
@@ -153,7 +162,7 @@ func main() {
 
 	admin := person{name: os.Getenv("KEYCLOAK_ADMIN"), password: os.Getenv("KEYCLOAK_ADMIN_PASSWORD")}
 	base, realm, found := strings.Cut(*issuer, "/realms/")
-	if !found || *address == "" || *service == "" || admin.name == "" || admin.password == "" {
+	if !found || *address == "" || (*service == "") == (p.command == "") || admin.name == "" || admin.password == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -167,7 +176,16 @@ func main() {
 		http: newClient(roots, *address), issuer: *issuer, admin: admin,
 		base: base, realm: base + "/admin/realms/" + realm, service: newClient(roots, *service),
 	}
-	c.run()
+	if p.command == "" {
+		c.run()
+	} else {
+		offered, err := relay(*relayed, *address)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		c.operate(p, *address, offered)
+	}
 	if c.failed {
 		os.Exit(1)
 	}
@@ -248,7 +266,7 @@ func (c *check) run() {
 		return
 	}
 	c.expect("the access token is bound to the key of the client", strong.content.boundTo(strong.key))
-	c.expect("the access token has the type at+jwt and names the issuer, the audience "+audience+", two factors and the group /"+group, strong.content.names(c.issuer))
+	c.expect("the access token has the type at+jwt and names the issuer, the audience "+audience+", two factors, the group /"+group+" and a validity of 15 minutes", strong.content.names(c.issuer))
 	c.expect("the access token identifies the person and holds no name and no email address", strong.content.identifiesOnly())
 	weak, err := c.passwordAlone(config, operator, keys)
 	if !c.expect("a login with the password alone gives a token that does not name two factors", err) {
@@ -386,21 +404,21 @@ func (c *check) create(address string, object any) (location string, remove func
 
 // createPerson creates a person with a password that exists only in this
 // process. The returned function deletes the person.
-func (c *check) createPerson(group string) (person, func() error, error) {
-	subject := person{"check-" + random(8), random(24), random(20)}
+func (c *check) createPerson(groups ...string) (person, func() error, error) {
+	subject := person{name: "check-" + random(8), password: random(24), secret: random(20)}
 	secret, err := json.Marshal(map[string]string{"value": subject.secret})
 	if err != nil {
 		return person{}, nil, err
 	}
 	// Keycloak asks a person without these attributes for them at the login.
-	_, remove, err := c.create(c.realm+"/users", map[string]any{
+	location, remove, err := c.create(c.realm+"/users", map[string]any{
 		"username":      subject.name,
 		"enabled":       true,
 		"email":         subject.name + "@check.invalid",
 		"emailVerified": true,
 		"firstName":     "Check",
 		"lastName":      "Person",
-		"groups":        []string{group},
+		"groups":        groups,
 		"credentials": []map[string]any{
 			{"type": "password", "value": subject.password, "temporary": false},
 			{
@@ -410,6 +428,7 @@ func (c *check) createPerson(group string) (person, func() error, error) {
 			},
 		},
 	})
+	subject.id = path.Base(location)
 	return subject, remove, err
 }
 
@@ -449,27 +468,41 @@ func (c *check) login(config discovery, subject person, level string) (code, ver
 	if err != nil {
 		return "", "", err
 	}
-	factors := []url.Values{{"username": {subject.name}, "password": {subject.password}}}
-	if level != password {
-		factors = append(factors, url.Values{"otp": {subject.oneTimeCode()}})
+	factors := subject.factors()
+	if level == password {
+		factors = factors[:1]
 	}
-	for _, factor := range factors {
-		action := formAction.FindSubmatch(page)
-		if response.StatusCode != http.StatusOK || action == nil {
-			return "", "", fmt.Errorf("the provider answered %s without a form", response.Status)
-		}
-		for field := range factor {
-			if !bytes.Contains(page, fmt.Appendf(nil, "name=%q", field)) {
-				return "", "", fmt.Errorf("the form does not ask for the field %s", field)
-			}
-		}
-		response, page, err = c.postForm(html.UnescapeString(string(action[1])), factor, nil)
-		if err != nil {
-			return "", "", err
-		}
+	if response, err = c.fill(response, page, factors); err != nil {
+		return "", "", err
 	}
 	code, err = codeFrom(response, state)
 	return code, verifier, err
+}
+
+// fill sends the form of each factor, beginning with the one of the page, and
+// returns the answer to the last one.
+func (c *check) fill(response *http.Response, page []byte, factors []url.Values) (*http.Response, error) {
+	for _, factor := range factors {
+		action := formAction.FindSubmatch(page)
+		if response.StatusCode != http.StatusOK || action == nil {
+			return nil, fmt.Errorf("the provider answered %s without a form", response.Status)
+		}
+		for field := range factor {
+			if !bytes.Contains(page, fmt.Appendf(nil, "name=%q", field)) {
+				return nil, fmt.Errorf("the form does not ask for the field %s", field)
+			}
+		}
+		var err error
+		if response, page, err = c.postForm(html.UnescapeString(string(action[1])), factor, nil); err != nil {
+			return nil, err
+		}
+	}
+	return response, nil
+}
+
+// factors are the forms of a login in their order.
+func (p person) factors() []url.Values {
+	return []url.Values{{"username": {p.name}, "password": {p.password}}, {"otp": {p.oneTimeCode()}}}
 }
 
 // oneTimeCode is the present code of RFC 6238.
@@ -736,6 +769,8 @@ func (c claims) names(issuer string) error {
 		return fmt.Errorf("the groups are %q", c.Groups)
 	case time.Until(time.Unix(c.Expiry, 0)) <= 0:
 		return errors.New("the token has expired")
+	case time.Until(time.Unix(c.Expiry, 0)) <= 14*time.Minute:
+		return fmt.Errorf("the token expires at %s", time.Unix(c.Expiry, 0))
 	}
 	return nil
 }

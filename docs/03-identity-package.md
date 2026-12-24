@@ -12,7 +12,7 @@ The package has three tasks, and each of them needs the one before it.
 2. **The service certificate.** The process generates a private key, has Vault sign a certificate for the name of the service, and repeats this before the certificate expires.
 3. **The TLS configuration.** The package builds the configuration of every connection from the certificate, the trust anchors and the cryptographic settings of the environment.
 
-The package contains no knowledge of any one service, so every service links the same code and differs only in its name. All replicas and all four process roles of a service use that one name. Each process has a key and a certificate of its own, and nothing is shared between processes.
+The package contains no knowledge of any one service, so every service links the same code and differs only in its name. All replicas and all five process roles of a service use that one name. Each process has a key and a certificate of its own, and nothing is shared between processes.
 
 The other packages of the runtime library reach every component through `identity`. The table lists the packages that take something from it directly.
 
@@ -51,8 +51,12 @@ func (i *Identity) Client(server string) *tls.Config
 // Server returns the TLS configuration of a listener.
 func (i *Identity) Server() *tls.Config
 
+// Persons returns the TLS configuration of a listener for persons, which
+// demands no client certificate.
+func (i *Identity) Persons() *tls.Config
+
 // Probes returns the TLS configuration of the listener that the kubelet
-// probes, which demands no client certificate.
+// probes, which demands no client certificate either.
 func (i *Identity) Probes() *tls.Config
 
 // Peer returns the name in the certificate that the other side presented.
@@ -75,13 +79,15 @@ type VaultError struct {
 func (i *Identity) State() State
 ```
 
-`Client`, `Server` and `Probes` return a new value at each call, which the caller may extend, for example with the protocol names of HTTP/2. A renewed certificate needs no new call, because a configuration chooses the current certificate at each handshake.
+`Client`, `Server`, `Persons` and `Probes` return a new value at each call, which the caller may extend, for example with the protocol names of HTTP/2. A renewed certificate needs no new call, because a configuration chooses the current certificate at each handshake.
 
 The argument of `Client` is the name that the certificate of the server has to carry. For another Kontor service it is the name of that service, such as `screening`, whatever the address of the connection is. For a component of the environment it is the DNS name of its Service, such as `incoming-payments-pgbouncer.kontor-platform.svc`, because cert-manager issues the certificates of the components for these names.
 
 An empty file name in `Config` stands for the place of that file in a pod. The generated `main.go` therefore sets the name of the service alone, and a test names files of its own.
 
 `Write` is the only method of the client for Vault. It adds the Vault token of the service to the request and logs in when the client holds no valid token, so a package that uses the client never handles a token. An error of `Write` is a `VaultError` when Vault answered, so the caller can tell a refused request from a Vault that cannot be reached.
+
+`Persons` exists for the package `admin`, whose listener serves the operators. A person has no certificate, so the listener learns from the token of a request who sends it, as `17-admin-package.md` describes.
 
 `Probes` exists for the package `telemetry`, which serves the listener of the health probes. The document `04-telemetry-package.md` gives the reason for it.
 
@@ -185,7 +191,7 @@ What can be withdrawn at once is the rights of a name and the issue of new certi
 
 ## The TLS configuration
 
-Every connection of a service uses a configuration that the package builds, so the rules of the Cryptography section are set in one place. The table shows the settings of the three kinds of configuration.
+Every connection of a service uses a configuration that the package builds, so the rules of the Cryptography section are set in one place. The table shows the settings of three kinds of configuration. The fourth kind, `Persons`, has the settings of `Probes` without the exception for the kubelet.
 
 | Setting | Configuration of `Client` | Configuration of `Server` | Configuration of `Probes` |
 | --- | --- | --- | --- |
@@ -282,7 +288,7 @@ Vault stores every certificate that it issues, and the local environment never r
 
 The package is tested in two ways, because its timing can be tested without Vault and its effect only against the components.
 
-The first group of tests needs no environment and uses the stand-in for Vault of the package `identity/identitytest`. That package holds the certificate hierarchy of a test, the stand-in and the files of a pod. It does not import `identity`, so the tests of the later packages use it as well. The group covers the time of a renewal, the waits after a failure, the new login after a refused request, the change of the certificate under an open listener, the listener of the probes, and the refusals of the table in the section "Build settings". The command `go test ./...` in the folder `runtime/` runs this group, and `GOFIPS140=v1.26.0` in front of the command runs it in FIPS mode. The two TLS settings of the build are lines of the test file, so the tests have them in both cases. The tests of the timing run on the simulated clock of the package `testing/synctest`, so a renewal after twelve hours takes no time.
+The first group of tests needs no environment and uses the stand-in for Vault of the package `identity/identitytest`. That package holds the certificate hierarchy of a test, the stand-in and the files of a pod. It does not import `identity`, so the tests of the later packages use it as well. The group covers the time of a renewal, the waits after a failure, the new login after a refused request, the change of the certificate under an open listener, the listeners for persons and for the probes, and the refusals of the table in the section "Build settings". The command `go test ./...` in the folder `runtime/` runs this group, and `GOFIPS140=v1.26.0` in front of the command runs it in FIPS mode. The two TLS settings of the build are lines of the test file, so the tests have them in both cases. The tests of the timing run on the simulated clock of the package `testing/synctest`, so a renewal after twelve hours takes no time.
 
 The second group runs in the local environment as a job under the service account `incoming-payments`, because Vault accepts only the token of that account and is reachable only inside the cluster. The job is `check-runtime-identity` of the chart `check`. It runs the program of the folder `deploy/identity/`, which `check.sh` builds with the three build settings of a service. The package is complete when this job shows four things, and the job shows all four in the local environment.
 
@@ -297,7 +303,7 @@ The following parts concern identity and belong elsewhere.
 
 - **The tokens of persons.** The package `oidc` of step 4 verifies them. `identity` knows services and components only.
 - **Authorisation.** The package reports the name of a caller, and `rpc` decides whether the name may call. The pooler and the broker decide for their own connections.
-- **The listener of the operator interface.** A person reaches it without a certificate, so it is designed with the package `admin` in step 4.
+- **The listener of the operator interface.** This package gives its configuration with `Persons`, and `admin` has the listener with its limits.
 - **The certificates of the components.** cert-manager requests them from the same PKI engine.
 - **The certificate of the migration job.** Flyway is a Java program and does not link the runtime library, so the job obtains its certificate before Flyway starts, as the jobs of `check.sh` do.
 - **The command `kontor`.** It runs on the machine of a developer and acts for a person, so it has no service account and no service certificate.

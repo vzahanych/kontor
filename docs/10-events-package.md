@@ -73,6 +73,12 @@ func (p Publisher) Build(tx db.Tx, key string, event proto.Message) (outbox.Mess
 // Decode returns the envelope and the message of a stored record.
 func Decode(headers []outbox.Header, payload []byte) (Envelope, proto.Message, error)
 
+// ReadEnvelope returns the envelope in the headers of a record.
+func ReadEnvelope(headers []outbox.Header) (Envelope, error)
+
+// PublishSpan returns the span that published the record with the headers.
+func PublishSpan(headers []outbox.Header) trace.SpanContext
+
 // Handler is the business function of one type of event.
 type Handler struct {
 	// unexported fields
@@ -96,7 +102,7 @@ func Open(ctx context.Context, id *identity.Identity, pool *db.Pool, in *inbox.I
 func (c *Consumer) Run(ctx context.Context) error
 ```
 
-The generated code of a service makes these calls. The record function of an event calls `Build` and passes the result to `eventstore`, the load function of an aggregate calls `Decode`, and `main.go` opens the consumer in a process of the role `consumer` and passes one `Handler` for every message that the manifest names. A business function therefore receives the message of its event as a typed value and never sees a record.
+The generated code of a service makes these calls. The record function of an event calls `Build` and passes the result to `eventstore`, the load function of an aggregate calls `Decode`, and `main.go` opens the consumer in a process of the role `consumer` and passes one `Handler` for every message that the manifest names. A business function therefore receives the message of its event as a typed value and never sees a record. `admin` calls `ReadEnvelope` and `PublishSpan` for the entries of its lists, which hold no payload.
 
 `Decode` finds the type of the message in the registry of the Protocol Buffers library, in which every message type is entered that is linked into the binary. The messages of an aggregate belong to the contracts of the service, so they are always linked.
 
@@ -247,7 +253,7 @@ The package needs four things from the environment, and the local environment pr
 | The broker and the pooler, as `06-outbox-package.md` and `05-db-package.md` describe | The chart `platform` | Present |
 | The right to read the consumed topics and the group of the service | The chart `platform`, and the deployment generator from step 5 on | Present |
 | The consumed topics | The deployment generator of step 5 | Missing, so the chart `check` creates the topic `gateway.v1` for the test |
-| The five tables of the inbox | The generator for runtime tables | Missing outside of a run of `check.sh`, whose job of the migration certificate applies the generated migrations |
+| The seven tables of the inbox | The generator for runtime tables | Missing outside of a run of `check.sh`, whose job of the migration certificate applies the generated migrations |
 
 ## Tests
 
@@ -313,5 +319,5 @@ The following points are known and not solved by the design of the package.
 - **The tenant of a foreign event.** The consumer opens the transaction for the tenant that the publisher named. The access rights of the broker decide which service may write to a topic, and nothing checks that this service may act for the tenant.
 - **An event that ends the process.** The count of the attempts is in memory. An event whose handling exhausts the memory of the process ends it before an attempt is counted, and the broker delivers the event again without an end. A count in the database would need a transaction of its own before every call.
 - **The position of a group after removed events.** The first version has no command that sets the position of a group, so a person uses the tools of Kafka, for which the environment gives nobody the right so far.
-- **The unreadable records.** No role of a service can read the table, and `admin` has no statement for it yet.
+- **The unreadable records.** No role of a service can read the table, and `admin` does not show it, because a record belongs to no tenant. The log line of the consumer names its place and the broken rule.
 - **The scaling of the consumers.** The number of partitions limits the number of replicas that work. Whether KEDA scales by the metric of this package or by the position of the group in the broker is decided with the deployment generator.

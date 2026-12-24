@@ -145,6 +145,28 @@ func TestProbes(t *testing.T) {
 	}
 }
 
+func TestPersons(t *testing.T) {
+	i, _ := start(t)
+	address, served := serve(t, i.Persons())
+	person := i.Client(service)
+	person.GetClientCertificate = nil
+	client := dial(t, address, person)
+	server := <-served
+	if client.err != nil || server.err != nil {
+		t.Fatalf("handshake: client %v, server %v", client.err, server.err)
+	}
+	if count := i.State().Handshakes[Handshake{Group: tls.SecP384r1MLKEM1024, CipherSuite: tls.TLS_AES_128_GCM_SHA256}]; count != 1 {
+		t.Errorf("%d handshakes without a name recorded, want the one of the listener", count)
+	}
+
+	// The group of the kubelet is an exception for its own listener.
+	person.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	client = dial(t, address, person)
+	if server = <-served; client.err == nil || server.err == nil {
+		t.Errorf("a client with the group of the kubelet: client %v, server %v", client.err, server.err)
+	}
+}
+
 func TestCertificateChangesUnderListener(t *testing.T) {
 	i, _ := start(t)
 	address, served := serve(t, i.Server())

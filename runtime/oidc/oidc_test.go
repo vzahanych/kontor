@@ -12,7 +12,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
@@ -47,6 +46,7 @@ import (
 	"kontor/runtime"
 	"kontor/runtime/identity"
 	"kontor/runtime/identity/identitytest"
+	"kontor/runtime/oidc/oidctest"
 )
 
 const (
@@ -67,55 +67,17 @@ const (
 		"tenants": ["bank-a", "bank-b"], "role_claim": "groups", "roles": {"operator": "/operators", "auditor": "/auditors"}}`
 )
 
-type object = map[string]any
+type object = oidctest.Object
 
-func b64(data []byte) string { return base64.RawURLEncoding.EncodeToString(data) }
-
-func newKey(curve elliptic.Curve) *ecdsa.PrivateKey {
-	key, err := ecdsa.GenerateKey(curve, rand.Reader)
-	if err != nil {
-		panic(err)
-	}
-	return key
-}
-
-func encode(value any) string {
-	data, err := json.Marshal(value, json.Deterministic(true))
-	if err != nil {
-		panic(err)
-	}
-	return b64(data)
-}
-
-func signature(signed string, key *ecdsa.PrivateKey) string {
-	digest := sha512.Sum384([]byte(signed))
-	r, s, err := ecdsa.Sign(rand.Reader, key, digest[:])
-	if err != nil {
-		panic(err)
-	}
-	size := (key.Curve.Params().BitSize + 7) / 8
-	return b64(slices.Concat(r.FillBytes(make([]byte, size)), s.FillBytes(make([]byte, size))))
-}
-
-func sign(header, payload any, key *ecdsa.PrivateKey) string {
-	signed := encode(header) + "." + encode(payload)
-	return signed + "." + signature(signed, key)
-}
-
-func publicJWK(key *ecdsa.PrivateKey) object {
-	point, err := key.PublicKey.Bytes()
-	if err != nil {
-		panic(err)
-	}
-	half := len(point) / 2
-	return object{"kty": "EC", "crv": key.Curve.Params().Name, "x": b64(point[1 : 1+half]), "y": b64(point[1+half:])}
-}
-
-func published(name string, key *ecdsa.PrivateKey) object {
-	k := publicJWK(key)
-	k["kid"], k["use"], k["alg"] = name, "sig", "ES384"
-	return k
-}
+var (
+	b64       = oidctest.Base64
+	newKey    = oidctest.NewKey
+	encode    = oidctest.Encode
+	signature = oidctest.Signature
+	sign      = oidctest.Sign
+	publicJWK = oidctest.PublicJWK
+	published = oidctest.Published
+)
 
 // standin is a stand-in for a provider.
 type standin struct {
@@ -287,19 +249,8 @@ func (f fixture) open() *Verifier {
 	return v
 }
 
-// token returns the header and the content of a token that follows all rules.
 func (f fixture) token() (header, payload object) {
-	now := time.Now().Unix()
-	holder := publicJWK(f.holder)
-	canonical, err := json.Marshal(holder, json.Deterministic(true))
-	if err != nil {
-		f.Fatal(err)
-	}
-	print := sha256.Sum256(canonical)
-	return object{"typ": "at+jwt", "alg": "ES384", "kid": "one"}, object{
-		"iss": issuer, "aud": "kontor", "exp": now + 300, "iat": now, "acr": "two-factor", "sub": subject,
-		"cnf": object{"jkt": b64(print[:])}, "groups": []string{"/operators", "/others"},
-	}
+	return oidctest.Token(issuer, subject, f.holder, "/operators", "/others")
 }
 
 func (f fixture) validToken() string {
@@ -308,10 +259,7 @@ func (f fixture) validToken() string {
 }
 
 func (f fixture) proof(token, nonce string) (header, payload object) {
-	digest := sha256.Sum256([]byte(token))
-	return object{"typ": "dpop+jwt", "alg": "ES384", "jwk": publicJWK(f.holder)}, object{
-		"jti": rand.Text(), "htm": "POST", "htu": action, "iat": time.Now().Unix(), "ath": b64(digest[:]), "nonce": nonce,
-	}
+	return oidctest.Proof("POST", action, token, nonce, f.holder)
 }
 
 func request(token, proof string) Request {

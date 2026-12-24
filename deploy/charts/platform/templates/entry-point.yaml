@@ -1,0 +1,129 @@
+{{- define "platform.entryPoint" -}}
+{{- $ns := .Release.Namespace -}}
+daemon off;
+pid /tmp/nginx.pid;
+error_log /dev/stderr error;
+
+events {
+  worker_connections 4096;
+}
+
+stream {
+  resolver kube-dns.kube-system.svc.cluster.local valid=10s;
+
+  # The name in the first message of the handshake decides where a connection
+  # goes. The added ending keeps the pattern from reaching another component,
+  # and a name without a destination ends the connection.
+  map $ssl_preread_server_name $destination {
+    {{- if .Values.keycloak.enabled }}
+    keycloak.{{ $ns }}.svc keycloak.{{ $ns }}.svc.cluster.local:8443;
+    {{- end }}
+    "~^(?<service>[a-z0-9-]+)$" "${service}-admin.{{ .Values.entryPoint.services }}.svc.cluster.local:8443";
+    default "";
+  }
+
+  log_format connection escape=json '{"time":"$time_iso8601","msg":"connection","address":"$remote_addr","name":"$ssl_preread_server_name","destination":"$upstream_addr","status":$status,"received":$bytes_received,"sent":$bytes_sent,"seconds":$session_time}';
+  limit_conn_zone $binary_remote_addr zone=addresses:1m;
+
+  server {
+    listen 8443;
+    ssl_preread on;
+    preread_timeout 5s;
+    limit_conn addresses 20;
+    proxy_pass $destination;
+    proxy_connect_timeout 5s;
+    proxy_timeout 2m;
+    access_log /dev/stdout connection;
+  }
+
+  # The kubelet opens a connection without a handshake, which would leave a
+  # line in the log of the other listener.
+  server {
+    listen 8081;
+    return "";
+  }
+}
+{{- end }}
+# The one address of an environment for persons. It passes the TLS connections
+# to the operator interfaces and to Keycloak and ends none of them, so it has
+# no certificate.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: entry-point
+data:
+  nginx.conf: |
+    {{- include "platform.entryPoint" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: entry-point
+spec:
+  replicas: {{ .Values.entryPoint.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: entry-point
+  template:
+    metadata:
+      annotations:
+        {{- include "platform.configChecksum" (dict "root" . "template" "platform.entryPoint") | nindent 8 }}
+      labels:
+        app.kubernetes.io/name: entry-point
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        # The image names its user, and the kubelet accepts only a number as
+        # proof that the user is not root.
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: {{ .Values.entryPoint.image }}
+          command: [nginx]
+          ports:
+            - name: tls
+              containerPort: 8443
+            - name: health
+              containerPort: 8081
+          readinessProbe:
+            tcpSocket:
+              port: health
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: entry-point
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: entry-point
+spec:
+  type: {{ if .Values.entryPoint.nodePort }}NodePort{{ else }}LoadBalancer{{ end }}
+  # Another node would replace the address of the client, which the entry point
+  # counts connections by.
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: entry-point
+  ports:
+    - name: tls
+      port: 443
+      targetPort: tls
+      {{- with .Values.entryPoint.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}

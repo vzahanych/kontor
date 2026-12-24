@@ -3,9 +3,11 @@
 // package logic. The job publish runs it with the certificate of the service
 // gateway and publishes events. The job rpc runs it with the same certificate
 // and calls the role api. The other job runs it as a process of
-// incoming-payments and reads what the replicas of the program did. The last
-// argument of all three is the number of the run, which is part of every
-// payment identifier.
+// incoming-payments and reads what the replicas of the program did. Two more
+// jobs belong to the role admin: one publishes a payment that arrives late, and
+// the other reads what the operators of the program login did. The last argument
+// of all five is the number of the run, which is part of every payment
+// identifier.
 //
 //go:debug tlskex=pq
 //go:debug tlsauth=no256ecc
@@ -20,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -38,9 +41,10 @@ import (
 )
 
 const (
-	service  = "incoming-payments"
-	database = "incoming_payments"
-	gateway  = "gateway"
+	service   = "incoming-payments"
+	database  = "incoming_payments"
+	gateway   = "gateway"
+	screening = "screening"
 
 	payments = 40
 	// Every fifth payment is returned.
@@ -49,6 +53,8 @@ const (
 	// the payments.
 	faulty  = payments
 	unknown = payments + 1
+	// The payment with this number arrives after the events of its screening.
+	late = payments + 2
 
 	heldKey = "-- name: HeldKey :one\nselect state, reason, (select count(*) from kontor.held_events e where e.topic = k.topic and e.key = k.key)" +
 		" from kontor.held_keys k where key = $1"
@@ -102,41 +108,64 @@ func paymentOf(n int) *paymentv1.Payment {
 	}
 }
 
-// publish writes the payments over twenty seconds, so both replicas of the
-// consumer have partitions while events arrive.
-func (r run) publish(ctx context.Context) error {
+// publisher sends encrypted events as the service gateway.
+type publisher struct {
+	run
+	keys   *fieldcrypt.Keys
+	client *kgo.Client
+	now    *timestamppb.Timestamp
+}
+
+func (r run) publisher(ctx context.Context) (*publisher, error) {
 	id, err := identity.Start(ctx, identity.Config{Service: gateway})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	keys, err := fieldcrypt.Open(ctx, id, fieldcrypt.Config{Service: gateway, Classes: classes})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	client, err := publish.Client(id)
 	if err != nil {
+		return nil, err
+	}
+	return &publisher{run: r, keys: keys, client: client, now: timestamppb.Now()}, nil
+}
+
+func (p *publisher) send(ctx context.Context, service string, n int, event proto.Message) error {
+	event, err := p.keys.Encrypt(ctx, tenantOf(n), p.now.AsTime().Year(), event)
+	if err != nil {
 		return err
 	}
-	defer client.Close()
-
-	now := timestamppb.Now()
-	send := func(publisher string, n int, event proto.Message) error {
-		event, err := keys.Encrypt(ctx, tenantOf(n), now.AsTime().Year(), event)
-		if err != nil {
-			return err
-		}
-		record, err := publish.Record(events.Publisher{Service: publisher, Topic: publisher + ".v1"}, tenantOf(n), r.id(n),
-			fmt.Sprintf("00-%s-%016x-01", r.trace(n), n+1), event)
-		if err != nil {
-			return err
-		}
-		// The access rights exist some seconds after the job starts.
-		return report.Eventually(func() error { return client.ProduceSync(ctx, record).FirstErr() })
+	record, err := publish.Record(events.Publisher{Service: service, Topic: service + ".v1"}, tenantOf(n), p.run.id(n),
+		fmt.Sprintf("00-%s-%016x-01", p.run.trace(n), n+1), event)
+	if err != nil {
+		return err
 	}
+	// The access rights exist some seconds after the job starts.
+	return report.Eventually(func() error { return p.client.ProduceSync(ctx, record).FirstErr() })
+}
+
+func (p *publisher) received(ctx context.Context, n int, payment *paymentv1.Payment) error {
+	return p.send(ctx, gateway, n, &gatewayv1.PaymentMessageReceived{PaymentId: p.run.id(n), Payment: payment, ReceivedAt: p.now})
+}
+
+func (p *publisher) returned(ctx context.Context, n int) error {
+	return p.send(ctx, gateway, n, &gatewayv1.ReturnMessageSent{PaymentId: p.run.id(n), ReturnId: fmt.Sprint("R-", n), SentAt: p.now})
+}
+
+// publish writes the payments over twenty seconds, so both replicas of the
+// consumer have partitions while events arrive.
+func (r run) publish(ctx context.Context) error {
+	p, err := r.publisher(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.client.Close()
 	for n := range payments {
-		err := send(gateway, n, &gatewayv1.PaymentMessageReceived{PaymentId: r.id(n), Payment: paymentOf(n), ReceivedAt: now})
+		err := p.received(ctx, n, paymentOf(n))
 		if err == nil && n%returned == 0 {
-			err = send(gateway, n, &gatewayv1.ReturnMessageSent{PaymentId: r.id(n), ReturnId: fmt.Sprint("R-", n), SentAt: now})
+			err = p.returned(ctx, n)
 		}
 		if err != nil {
 			return err
@@ -146,10 +175,22 @@ func (r run) publish(ctx context.Context) error {
 	broken := paymentOf(faulty)
 	broken.Amount.Currency = "euro"
 	return errors.Join(
-		send(gateway, faulty, &gatewayv1.PaymentMessageReceived{PaymentId: r.id(faulty), Payment: broken, ReceivedAt: now}),
-		send(gateway, faulty, &gatewayv1.ReturnMessageSent{PaymentId: r.id(faulty), ReturnId: "R", SentAt: now}),
-		send("screening", unknown, &screeningv1.ScreeningCleared{PaymentId: r.id(unknown), ScreeningId: "S", ClearedAt: now}),
+		p.received(ctx, faulty, broken),
+		p.returned(ctx, faulty),
+		p.send(ctx, screening, unknown, &screeningv1.ScreeningCleared{PaymentId: r.id(unknown), ScreeningId: "S", ClearedAt: p.now}),
+		p.send(ctx, screening, late, &screeningv1.ManualReviewRequested{PaymentId: r.id(late), ScreeningId: "S", RequestedAt: p.now}),
+		p.send(ctx, screening, late, &screeningv1.ScreeningCleared{PaymentId: r.id(late), ScreeningId: "S", ClearedAt: p.now}),
 	)
+}
+
+// publishLate writes the payment that the held events of its screening miss.
+func (r run) publishLate(ctx context.Context) error {
+	p, err := r.publisher(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.client.Close()
+	return p.received(ctx, late, paymentOf(late))
 }
 
 type check struct {
@@ -220,14 +261,15 @@ func (c *check) each(ctx context.Context, fn func(ctx context.Context, n int) er
 	})
 }
 
-func (c *check) held(ctx context.Context) error {
-	return c.pool.Read(ctx, db.Tenant(tenantOf(faulty)), func(ctx context.Context, tx db.Tx) error {
+// held expects a key that is held with the event behind the first one.
+func (c *check) held(ctx context.Context, n int, cause string) error {
+	return c.pool.Read(ctx, db.Tenant(tenantOf(n)), func(ctx context.Context, tx db.Tx) error {
 		var state, reason string
 		var waiting int
-		if err := tx.QueryRow(ctx, heldKey, []byte(c.run.id(faulty))).Scan(&state, &reason, &waiting); err != nil {
+		if err := tx.QueryRow(ctx, heldKey, []byte(c.run.id(n))).Scan(&state, &reason, &waiting); err != nil {
 			return err
 		}
-		if state != "held" || waiting != 2 || !strings.Contains(reason, "payment.amount.currency") || strings.Contains(reason, "euro") {
+		if state != "held" || waiting != 2 || !strings.Contains(reason, cause) || strings.Contains(reason, "euro") {
 			return fmt.Errorf("the key is %s with %d events for the reason %q", state, waiting, reason)
 		}
 		return nil
@@ -345,18 +387,28 @@ func main() {
 	must(err)
 	r := run(number)
 	ctx := context.Background()
+	task := ""
 	if len(os.Args) > 2 {
-		if os.Args[1] == "call" {
-			must(r.call(ctx))
-		} else {
-			report.Expect("the identity of gateway publishes encrypted payments", r.publish(ctx))
-		}
-		if report.Failed() {
-			os.Exit(1)
-		}
-		return
+		task = os.Args[1]
 	}
+	switch task {
+	case "publish":
+		report.Expect("the identity of gateway publishes encrypted payments", r.publish(ctx))
+	case "publish-late":
+		report.Expect("the identity of gateway publishes the payment that arrives late", r.publishLate(ctx))
+	case "call":
+		must(r.call(ctx))
+	default:
+		r.check(ctx, task == "admin")
+	}
+	if report.Failed() {
+		os.Exit(1)
+	}
+}
 
+// check reads the state of the service, either what the replicas or what the
+// operators did.
+func (r run) check(ctx context.Context, operators bool) {
 	id, err := identity.Start(ctx, identity.Config{Service: service})
 	must(err)
 	pool, err := db.Open(ctx, id, db.Config{Database: database, Size: 2})
@@ -367,11 +419,17 @@ func main() {
 	generated, err := gen.NewService(&logic.Logic{}, keys)
 	must(err)
 	c := &check{run: r, id: id, pool: pool, service: generated}
+	if operators {
+		c.operated(ctx)
+		return
+	}
 
 	report.Expect("the consumer has recorded every payment and every return with its content", c.each(ctx, c.stored))
 	report.Expect("the job has recorded one event for each payment that waits", c.each(ctx, c.overdue))
 	report.Expect("an event that breaks a rule of its contract is held with the event behind it, and the reason names the field and not its content",
-		report.Eventually(func() error { return c.held(ctx) }))
+		report.Eventually(func() error { return c.held(ctx, faulty, "payment.amount.currency") }))
+	report.Expect("an event whose business function fails in every attempt is held with the event behind it",
+		report.Eventually(func() error { return c.held(ctx, late, "the payment has not arrived") }))
 	report.Expect("an event that the business function refuses is stored with its reason", report.Eventually(func() error { return c.refused(ctx) }))
 	report.Expect("each change of a payment and the refused event have one audit record with the event or the run that caused it", errors.Join(
 		c.each(ctx, c.audited),
@@ -384,8 +442,4 @@ func main() {
 		report.Eventually(func() error { return c.verified(ctx) }))
 	report.Expect("both replicas of the consumer handled events, each event once, and the relay published the ones that followed in the same trace",
 		report.Eventually(func() error { return c.traced(ctx) }))
-	if report.Failed() {
-		pool.Close()
-		os.Exit(1)
-	}
 }

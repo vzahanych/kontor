@@ -260,11 +260,17 @@ func (p *process) release(ctx context.Context) error {
 	p.repaired = true
 	p.mu.Unlock()
 	return p.pool.Write(ctx, db.Tenant(tenant), func(ctx context.Context, tx db.Tx) error {
-		done, err := p.inbox.Release(ctx, tx, topic, []byte("failing"))
-		if err == nil && !done {
-			err = errors.New("the key was not held")
+		held, err := p.inbox.ListHeld(ctx, tx, inbox.Page{})
+		if err != nil {
+			return err
 		}
-		return err
+		for _, key := range held {
+			if e := key.Event; string(e.Key) == "failing" {
+				_, err := p.inbox.Release(ctx, tx, inbox.Place{Topic: e.Topic, Partition: e.Partition, Offset: e.Offset})
+				return err
+			}
+		}
+		return errors.New("the key is not held")
 	})
 }
 

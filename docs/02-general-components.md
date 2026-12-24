@@ -15,7 +15,7 @@ The first version has six groups of general components, and the table lists them
 | Checks | Eight checks | 5 |
 | Command | One binary with six subcommands | 3, 4 and 5 |
 
-The environment and twelve packages of the runtime library exist so far. Every component of step 1 is built, and `deploy/README.md` describes the result. The eight packages of step 2, `identity`, `telemetry`, `db`, `outbox`, `eventstore`, `inbox`, `events` and `jobs`, are written, in the folders `runtime/identity/`, `runtime/telemetry/`, `runtime/db/`, `runtime/outbox/`, `runtime/eventstore/`, `runtime/inbox/`, `runtime/events/` and `runtime/jobs/`. The package `fieldcrypt` of step 3 is written in the folder `runtime/fieldcrypt/`, and the packages `rpc`, `audit` and `oidc` of step 4 in the folders `runtime/rpc/`, `runtime/audit/` and `runtime/oidc/`. `outbox` publishes its table as one lane so far, as the section "Tests" of its design states. Two of the three declaration formats are written, which are the manifest and the contract options, and the project settings are not. The six generators of step 3 are written with the parts for RPC of step 4 and the tables, the sealing and the verification of its audit log, and `kontor gen` runs all of them. They lie in the folder `command/`, as `12-generators.md` describes. No check and no other subcommand has been written.
+The environment and the thirteen packages of the runtime library exist so far. Every component of step 1 is built, and `deploy/README.md` describes the result. The eight packages of step 2, `identity`, `telemetry`, `db`, `outbox`, `eventstore`, `inbox`, `events` and `jobs`, are written, in the folders `runtime/identity/`, `runtime/telemetry/`, `runtime/db/`, `runtime/outbox/`, `runtime/eventstore/`, `runtime/inbox/`, `runtime/events/` and `runtime/jobs/`. The package `fieldcrypt` of step 3 is written in the folder `runtime/fieldcrypt/`, and the packages `rpc`, `audit`, `oidc` and `admin` of step 4 in the folders `runtime/rpc/`, `runtime/audit/`, `runtime/oidc/` and `runtime/admin/`. `outbox` publishes its table as one lane so far, as the section "Tests" of its design states. Two of the three declaration formats are written, which are the manifest and the contract options. The third one, the project settings, holds the environments so far. The six generators of step 3 are written with the parts for RPC of step 4 and the tables, the sealing and the verification of its audit log and the operator interface, and `kontor gen` runs all of them. They lie in the folder `command/`, as `12-generators.md` describes. The subcommands `kontor login` and `kontor events` are written as well, as `17-admin-package.md` describes. No check and no other subcommand has been written.
 
 ## Environment
 
@@ -24,10 +24,10 @@ The environment is the set of components that a service connects to, and every e
 | Part | Content |
 | --- | --- |
 | `charts/vault-config/` | Vault's server certificate, the scripts that configure Vault, and the cert-manager issuers that sign with Vault's PKI engine |
-| `charts/platform/` | The PostgreSQL cluster with its databases and roles, one PgBouncer per database, the Kafka cluster with its topics and users, Apicurio Registry, the telemetry backend and Keycloak with its realm |
+| `charts/platform/` | The PostgreSQL cluster with its databases and roles, one PgBouncer per database, the Kafka cluster with its topics and users, Apicurio Registry, the telemetry backend, Keycloak with its realm, and the entry point |
 | `charts/check/` | The jobs that test the certificate logins and the path of telemetry to its stores, and the jobs that run the programs of `identity/`, `telemetry/`, `db/`, `outbox/`, `eventstore/`, `audit/`, `fieldcrypt/`, `inbox/`, `events/`, `jobs/`, `oidc/` and `service/` together with the generated program of `incoming-payments` |
 | `kex/` | A program that tests which key exchange groups a component accepts |
-| `login/` | A program that logs in at Keycloak as a person, examines the access token and sends requests with it to the program of `oidc/` |
+| `login/` | A program that logs in at Keycloak as a person, examines the access token and sends requests with it to the program of `oidc/`, or uses the command `kontor` as two operators |
 | `identity/` | A program that tests the runtime package `identity` as a process of `incoming-payments` |
 | `telemetry/` | A program that tests the runtime package `telemetry` as a process of `incoming-payments` |
 | `db/` | A program that tests the runtime package `db` as a process of `incoming-payments` |
@@ -40,24 +40,24 @@ The environment is the set of components that a service connects to, and every e
 | `jobs/` | A program that tests the runtime package `jobs` as a process of `incoming-payments` |
 | `oidc/` | A program that tests the runtime package `oidc` as a process of `incoming-payments` |
 | `service/` | A program that tests the generated program of `incoming-payments`, and the business functions with which that program runs in the test |
-| `report/` | The package that the twelve programs share: the lines that they print, the reading of Prometheus and Jaeger, and the publishing of events as another service |
+| `report/` | The package that the twelve programs share: the lines that they print, the reading of Prometheus, Jaeger and Loki, and the publishing of events as another service |
 | `local/` | The scripts that create, check and delete the local environment, the cluster definition and the values of all charts |
 
-Keycloak is the OIDC provider of the local environment, as the section "OIDC providers" of the first version describes. Its realm `kontor` issues the token that the operator interface of the package `admin` demands, which is signed with ES384, bound to a key of the client with DPoP and names the audience `kontor`, the login with two factors and the groups of the person. Keycloak is reachable only inside the cluster so far, so a person on the developer's machine cannot log in yet, and `deploy/README.md` names this among its open points.
+Keycloak is the OIDC provider of the local environment, as the section "OIDC providers" of the first version describes. Its realm `kontor` issues the token that the operator interface of the package `admin` demands, which is signed with ES384, bound to a key of the client with DPoP and names the audience `kontor`, the login with two factors and the groups of the person. A person reaches Keycloak and the operator interfaces from outside the cluster through the entry point of the chart `platform`, which `17-admin-package.md` describes.
 
 ## Declaration formats
 
-A declaration is a file that a developer writes, and the framework defines its format. The first version defines three formats, which the sections "Project layout" and "Declarations" of the first version describe. The declarations of `incoming-payments` in the folder `reference/` fix the manifest and the contract options. The format of the project settings is still open.
+A declaration is a file that a developer writes, and the framework defines its format. The first version defines three formats, which the sections "Project layout" and "Declarations" of the first version describe. The declarations of `incoming-payments` in the folder `reference/` fix the manifest and the contract options. The file `kontor.yaml` there declares the local environment with its entry point, root certificate and OIDC provider. The rest of the format of the project settings is open.
 
 | Format | Content |
 | --- | --- |
-| Project settings in `kontor.yaml` | The environments of a project with their OIDC providers, and the limits that its services share |
+| Project settings in `kontor.yaml` | The environments of a project with their entry points, root certificates and OIDC providers, and the limits that its services share |
 | Manifest in `service.yaml` | The contracts, topics, aggregates, database, retention period, jobs, size, scaling bounds and data classes of one service, checked against the JSON Schema `command/internal/project/service.schema.json` |
 | Contract options | The Protocol Buffers options `data_class` on a field and `key` on an event message, in `proto/kontor/v1/options.proto` |
 
 ## Runtime library
 
-The runtime library is one Go module that every service links, and it holds the code that is the same in every service and is therefore not generated. The first version has thirteen packages, which the section "Runtime library" of the first version describes. Step 2 builds eight of them, step 3 builds `fieldcrypt` and step 4 the other four, and the table lists them in the order of their implementation. The documents `03-identity-package.md`, `04-telemetry-package.md`, `05-db-package.md` and `06-outbox-package.md` describe the designs of `identity`, `telemetry`, `db` and `outbox`, the first four of them. `07-write-model.md` describes the model that `eventstore`, the fifth, implements, and `08-eventstore-package.md` the design of that package. `09-inbox-package.md` describes the design of `inbox`, the sixth, `10-events-package.md` the design of `events`, the seventh, `11-jobs-package.md` the design of `jobs`, the eighth, `13-fieldcrypt-package.md` the design of `fieldcrypt`, the ninth, `14-rpc-package.md` the design of `rpc`, the tenth, `15-audit-package.md` the design of `audit`, the eleventh, and `16-oidc-package.md` the design of `oidc`, the twelfth.
+The runtime library is one Go module that every service links, and it holds the code that is the same in every service and is therefore not generated. The first version has thirteen packages, which the section "Runtime library" of the first version describes. Step 2 builds eight of them, step 3 builds `fieldcrypt` and step 4 the other four, and the table lists them in the order of their implementation. The documents `03-identity-package.md`, `04-telemetry-package.md`, `05-db-package.md` and `06-outbox-package.md` describe the designs of `identity`, `telemetry`, `db` and `outbox`, the first four of them. `07-write-model.md` describes the model that `eventstore`, the fifth, implements, and `08-eventstore-package.md` the design of that package. `09-inbox-package.md` describes the design of `inbox`, the sixth, `10-events-package.md` the design of `events`, the seventh, `11-jobs-package.md` the design of `jobs`, the eighth, `13-fieldcrypt-package.md` the design of `fieldcrypt`, the ninth, `14-rpc-package.md` the design of `rpc`, the tenth, `15-audit-package.md` the design of `audit`, the eleventh, `16-oidc-package.md` the design of `oidc`, the twelfth, and `17-admin-package.md` the design of `admin`, the thirteenth.
 
 | Package | Content | Step |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ The runtime library is one Go module that every service links, and it holds the 
 | `rpc` | The gRPC server and client, with the allowed callers, the tenant and the time limit of every call | 4 |
 | `audit` | The audit record of every change, the sealing of the records in batches, and their verification | 4 |
 | `oidc` | The verification of a person's token and of its proof of possession against the OIDC providers of the environment, and the mapping to the acting person, the tenants and the roles | 4 |
-| `admin` | The operator interface for held events | 4 |
+| `admin` | The operator interface, which shows the held and refused events, releases a held key and discards a held event with the approval of a second operator | 4 |
 
 Step 4 also names tenant isolation, which is not a package. Its parts belong to four components: `db` makes the tenant setting of a transaction, the interceptors of `rpc` and `events` supply the tenant, the generator for runtime tables writes the policy of every table, and the check "Tenant policies" verifies that every table has its policy.
 
@@ -115,7 +115,7 @@ The command `kontor` is one binary with one version that runs the generators, th
 | --- | --- | --- |
 | `kontor gen` | Runs the generators | 3, 4 and 5 |
 | `kontor login` | Logs a person in at an OIDC provider of the named environment, for the subcommands that act for a person | 4 |
-| `kontor events` | Lists the refused and held events of a service, releases a held key and discards a held event, through the operator interface of `admin` | 4 |
+| `kontor events` | Lists the held, refused and discarded events of a service, releases a held key, and requests, approves or withdraws the discard of a held event, through the operator interface of `admin` | 4 |
 | `kontor check` | Runs the checks | 5 |
 | `kontor deploy` | Deploys the output of the deployment generator to the named environment and registers the contracts of a service in the registry | 5 |
 | `kontor emit` | Publishes an event of any contract, which is how a stand-in takes the place of a service that is not built | 5 |

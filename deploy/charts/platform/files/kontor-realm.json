@@ -3,7 +3,7 @@
   "enabled": true,
   "sslRequired": "all",
   "defaultSignatureAlgorithm": "ES384",
-  "accessTokenLifespan": 300,
+  "accessTokenLifespan": 900,
   "bruteForceProtected": true,
   "browserFlow": "kontor browser",
   "components": {

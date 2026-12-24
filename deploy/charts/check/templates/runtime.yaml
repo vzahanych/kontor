@@ -66,3 +66,17 @@ spec:
   ports:
     - name: rpc
       port: 8443
+---
+# The address of the role admin, to which the entry point passes the
+# connections of the operators.
+apiVersion: v1
+kind: Service
+metadata:
+  name: incoming-payments-admin
+spec:
+  selector:
+    app: incoming-payments
+    role: admin
+  ports:
+    - name: https
+      port: 8443

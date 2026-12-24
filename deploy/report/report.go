@@ -18,6 +18,7 @@ import (
 const (
 	prometheus = "prometheus.kontor-platform.svc"
 	jaeger     = "jaeger.kontor-platform.svc"
+	loki       = "loki.kontor-platform.svc"
 	timeout    = 30 * time.Second
 )
 
@@ -98,6 +99,33 @@ func Stored(id *identity.Identity, query string) (string, error) {
 		return "", fmt.Errorf("%s selects %d series, want one", query, len(answer.Data.Result))
 	}
 	return fmt.Sprint(answer.Data.Result[0].Value[1]), nil
+}
+
+// Lines reads the lines that the pods with a matching name have written.
+func Lines(id *identity.Identity, pods string) ([]string, error) {
+	body, err := Read(id, loki, "3100", "/loki/api/v1/query_range", url.Values{
+		"query": {fmt.Sprintf(`{k8s_namespace_name="kontor", k8s_pod_name=~%q}`, pods)}, "limit": {"5000"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var answer struct {
+		Data struct {
+			Result []struct {
+				Values [][2]string `json:"values"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &answer); err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, stream := range answer.Data.Result {
+		for _, value := range stream.Values {
+			lines = append(lines, value[1])
+		}
+	}
+	return lines, nil
 }
 
 // Span is a span of a trace as Jaeger returns it. An attribute has the text

@@ -32,6 +32,7 @@ create table kontor.refused_events (
   primary key (tenant_id, topic, partition, position),
   check (array_position(header_names, null) is null and cardinality(header_names) = cardinality(header_values))
 );
+create index refused_events_refused_at on kontor.refused_events (tenant_id, refused_at, topic, partition, position);
 alter table kontor.refused_events enable row level security;
 alter table kontor.refused_events force row level security;
 create policy refuse on kontor.refused_events for insert to incoming_payments_app
@@ -87,6 +88,58 @@ create policy read on kontor.held_events for select to incoming_payments_app
 create policy take on kontor.held_events for delete to incoming_payments_app
   using (tenant_id = current_setting('kontor.tenant', true));
 grant insert, select, delete on kontor.held_events to incoming_payments_app;
+
+create table kontor.discard_requests (
+  tenant_id    text not null check (tenant_id <> ''),
+  id           uuid not null default uuidv7(),
+  topic        text not null,
+  key          bytea not null,
+  partition    integer not null,
+  position     bigint not null,
+  grounds      text not null check (grounds <> ''),
+  requested_by text not null check (requested_by <> ''),
+  requested_at timestamptz not null default clock_timestamp(),
+  primary key (tenant_id, id),
+  unique (tenant_id, topic, key, partition, position),
+  foreign key (tenant_id, topic, key, partition, position) references kontor.held_events
+);
+alter table kontor.discard_requests enable row level security;
+alter table kontor.discard_requests force row level security;
+create policy request on kontor.discard_requests for insert to incoming_payments_app
+  with check (tenant_id = current_setting('kontor.tenant', true));
+create policy read on kontor.discard_requests for select to incoming_payments_app
+  using (tenant_id = current_setting('kontor.tenant', true));
+create policy remove on kontor.discard_requests for delete to incoming_payments_app
+  using (tenant_id = current_setting('kontor.tenant', true));
+grant insert, select, delete on kontor.discard_requests to incoming_payments_app;
+
+create table kontor.discarded_events (
+  tenant_id     text not null check (tenant_id <> ''),
+  topic         text not null,
+  partition     integer not null,
+  position      bigint not null,
+  event_id      text not null,
+  key           bytea not null,
+  header_names  text[] not null,
+  header_values bytea[] not null,
+  payload       bytea not null,
+  reason        text not null,
+  grounds       text not null,
+  requested_by  text not null,
+  requested_at  timestamptz not null,
+  approved_by   text not null,
+  discarded_at  timestamptz not null default clock_timestamp(),
+  primary key (tenant_id, topic, partition, position),
+  check (requested_by <> approved_by),
+  check (array_position(header_names, null) is null and cardinality(header_names) = cardinality(header_values))
+);
+alter table kontor.discarded_events enable row level security;
+alter table kontor.discarded_events force row level security;
+create policy discard on kontor.discarded_events for insert to incoming_payments_app
+  with check (tenant_id = current_setting('kontor.tenant', true));
+create policy read on kontor.discarded_events for select to incoming_payments_app
+  using (tenant_id = current_setting('kontor.tenant', true));
+grant insert, select on kontor.discarded_events to incoming_payments_app;
 
 create table kontor.unreadable_records (
   topic         text not null,

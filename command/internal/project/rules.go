@@ -33,6 +33,11 @@ func check(services []*Service, contractFiles []string, contracts, states *compi
 	r.checkCalled(services, r.checkServed(services, contracts))
 	r.checkAggregates(services, states)
 	for _, s := range services {
+		// The operator interface of a service is reached under the name of
+		// the service with this ending.
+		if strings.HasSuffix(s.Name, "-admin") {
+			r.add("%s: the name of a service cannot end with -admin", s.manifest())
+		}
 		if s.Resources != nil && s.Database.Name == "" && len(s.Contracts.Publishes)+len(s.Contracts.Consumes)+len(s.Contracts.RPC) > 0 {
 			r.add("%s: a service with events or RPC methods needs a database", s.manifest())
 		}

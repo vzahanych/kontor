@@ -1,0 +1,14 @@
+environments:
+  local:
+    entry: 127.0.0.1:8443
+    trust: environments/local.pem
+    oidc:
+      - name: staff
+        type: standard
+        issuer: https://keycloak.kontor-platform.svc:8443/realms/kontor
+        audience: kontor
+        acr: two-factor
+        tenants: [bank-a, bank-b]
+        role_claim: groups
+        roles:
+          operator: /operators

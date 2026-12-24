@@ -355,7 +355,7 @@ func TestUnreadableEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := read(append(slices.Clone(message.Headers), outbox.Header{Name: "note", Value: []byte{0xff}})); err != nil {
+	if _, err := ReadEnvelope(append(slices.Clone(message.Headers), outbox.Header{Name: "note", Value: []byte{0xff}})); err != nil {
 		t.Errorf("a further header made the envelope unreadable: %v", err)
 	}
 	for _, header := range message.Headers {
@@ -369,7 +369,7 @@ func TestUnreadableEnvelope(t *testing.T) {
 			"too long":  append(slices.Clone(without), outbox.Header{Name: header.Name, Value: []byte(strings.Repeat("a", longestValue+1))}),
 			"bad names": append(slices.Clone(message.Headers), outbox.Header{Name: "\xff"}),
 		} {
-			if _, err := read(headers); err == nil {
+			if _, err := ReadEnvelope(headers); err == nil {
 				t.Errorf("the envelope with the header %s %s was read", header.Name, name)
 			}
 		}

@@ -31,6 +31,7 @@ import (
 
 var statements = []string{
 	accept, queue, refuse, refuseHeld, hold, holdAgain, release, released, lock, take, unhold, unreadable, prune,
+	listHeld, listRefused, listDiscarded, find, heldEvent, first, requestDiscard, requested, withdrawDiscard, discard, unholdEmpty,
 }
 
 const gateway = "gateway.v1"
@@ -266,25 +267,6 @@ func TestHold(t *testing.T) {
 			t.Errorf("%s: Hold returned %t and %v, want %t", name, stored, err, test.stored)
 		}
 		f.expect(t, "tenant bank-a", sent, "commit")
-	}
-}
-
-func TestRelease(t *testing.T) {
-	f := open(t)
-	for _, held := range []bool{true, false} {
-		if held {
-			f.tables.set("InboxRelease", one)
-		}
-		var done bool
-		err := f.write(t, func(ctx context.Context, tx db.Tx) error {
-			var err error
-			done, err = f.inbox.Release(ctx, tx, gateway, []byte("payment-1"))
-			return err
-		})
-		if err != nil || done != held {
-			t.Errorf("Release returned %t and %v for a key that is held: %t", done, err, held)
-		}
-		f.expect(t, "tenant bank-a", "InboxRelease [gateway.v1 payment-1]", "commit")
 	}
 }
 

@@ -322,7 +322,7 @@ The following parts concern the database and belong elsewhere.
 
 - **The schema.** Flyway applies the migrations in a job that connects to PostgreSQL directly with the migration certificate, as the first version describes.
 - **The queries of a service.** The repository generator of step 3 writes them with sqlc, and they run on the transaction of the package.
-- **The tables of the runtime library.** The outbox, the five tables of the inbox, the job runs and the audit log belong to the packages `outbox`, `inbox`, `jobs` and `audit`.
+- **The tables of the runtime library.** The outbox, the seven tables of the inbox, the job runs and the audit log belong to the packages `outbox`, `inbox`, `jobs` and `audit`.
 - **The policies.** The generator for runtime tables writes the policy of every table, and the check "Tenant policies" verifies it.
 - **The source of the tenant.** The interceptors of `rpc` and `events` and the package `jobs` supply it.
 - **The encryption of classified columns.** The package `fieldcrypt` and the generated column types encrypt a value before it becomes an argument of a statement.

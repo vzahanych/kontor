@@ -92,7 +92,7 @@ func (p Publisher) Build(tx db.Tx, key string, event proto.Message) (outbox.Mess
 // Decode returns the envelope and the message of a stored record. The type
 // of the message has to be linked into the binary.
 func Decode(headers []outbox.Header, payload []byte) (Envelope, proto.Message, error) {
-	envelope, err := read(headers)
+	envelope, err := ReadEnvelope(headers)
 	if err != nil {
 		return Envelope{}, nil, err
 	}
@@ -107,9 +107,9 @@ func Decode(headers []outbox.Header, payload []byte) (Envelope, proto.Message, e
 	return envelope, event, nil
 }
 
-// read returns the envelope in the headers of a record. An error names a
+// ReadEnvelope returns the envelope in the headers of a record. An error names a
 // header and never its value.
-func read(headers []outbox.Header) (Envelope, error) {
+func ReadEnvelope(headers []outbox.Header) (Envelope, error) {
 	values := map[string]string{}
 	for _, header := range headers {
 		if !text(header.Name) {

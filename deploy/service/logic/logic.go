@@ -56,6 +56,19 @@ func (*Logic) OnReturnMessageSent(ctx context.Context, tx *gen.Tx, e *gatewayv1.
 	return p.RecordIncomingPaymentReturned(ctx, &incomingpaymentsv1.IncomingPaymentReturned{PaymentId: e.PaymentId, ReturnId: e.ReturnId, ReturnedAt: e.SentAt})
 }
 
+// OnManualReviewRequested fails while the payment is missing, so the key is
+// held until an operator releases it.
+func (*Logic) OnManualReviewRequested(ctx context.Context, tx *gen.Tx, e *screeningv1.ManualReviewRequested) error {
+	p, err := tx.LoadPayment(ctx, e.PaymentId)
+	if err != nil {
+		return err
+	}
+	if p.Version() == 0 {
+		return errors.New("the payment has not arrived")
+	}
+	return p.RecordIncomingPaymentReviewRequested(ctx, &incomingpaymentsv1.IncomingPaymentReviewRequested{PaymentId: e.PaymentId, ScreeningId: e.ScreeningId, RequestedAt: e.RequestedAt})
+}
+
 func (*Logic) OnScreeningCleared(ctx context.Context, tx *gen.Tx, e *screeningv1.ScreeningCleared) error {
 	p, err := existing(ctx, tx, e.PaymentId)
 	if err != nil {
@@ -131,6 +144,11 @@ func (*Logic) ApplyIncomingPaymentReceived(state *gen.Payment, e *incomingpaymen
 	state.Payment = e.Payment
 	state.ReceivedAt = e.ReceivedAt
 	state.StatusChangedAt = e.ReceivedAt
+}
+
+func (*Logic) ApplyIncomingPaymentReviewRequested(state *gen.Payment, e *incomingpaymentsv1.IncomingPaymentReviewRequested) {
+	state.Status = "in_review"
+	state.StatusChangedAt = e.RequestedAt
 }
 
 func (*Logic) ApplyIncomingPaymentCleared(state *gen.Payment, e *incomingpaymentsv1.IncomingPaymentCleared) {

@@ -103,6 +103,9 @@ wait_for 300 vault_ready
 issuer_trust "$root_ca"
 
 kubectl create configmap kontor-ca -n kontor --from-literal=ca.crt="$root_ca"
+# The kontor.yaml of the reference project names this file.
+mkdir -p "$here/../../reference/environments"
+printf '%s\n' "$root_ca" >"$here/../../reference/environments/local.pem"
 
 # The administrator of Keycloak gets a password that exists only in the
 # cluster.

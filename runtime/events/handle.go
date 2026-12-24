@@ -59,7 +59,7 @@ func (c *Consumer) record(ctx context.Context, record *kgo.Record) bool {
 	for _, header := range record.Headers {
 		e.Headers = append(e.Headers, outbox.Header{Name: header.Key, Value: header.Value})
 	}
-	envelope, err := read(e.Headers)
+	envelope, err := ReadEnvelope(e.Headers)
 	if err == nil && len(e.Key) > longestValue {
 		err = fmt.Errorf("events: the key has %d bytes", len(e.Key))
 	}
@@ -72,7 +72,7 @@ func (c *Consumer) record(ctx context.Context, record *kgo.Record) bool {
 	}
 
 	e.ID = envelope.ID
-	ctx, span := c.tracer.Start(trace.ContextWithRemoteSpanContext(ctx, publishOf(e.Headers)), "events.handle",
+	ctx, span := c.tracer.Start(trace.ContextWithRemoteSpanContext(ctx, PublishSpan(e.Headers)), "events.handle",
 		trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(describe(envelope.Tenant, e)...))
 	defer span.End()
 	outcome, ok := c.handle(ctx, envelope.Tenant, e.Topic, func(ctx context.Context, tx db.Tx) (inbox.Event, inbox.Outcome, error) {
@@ -125,7 +125,7 @@ func (c *Consumer) handle(ctx context.Context, tenant, topic string, next next) 
 				return err
 			}
 			called = true
-			envelope, err := read(e.Headers)
+			envelope, err := ReadEnvelope(e.Headers)
 			if err != nil {
 				return lasting{err}
 			}
@@ -264,7 +264,7 @@ func (c *Consumer) take(ctx context.Context, key inbox.Key) bool {
 			return e, "", err
 		}
 		span.SetAttributes(describe(key.Tenant, e)...)
-		span.AddLink(trace.Link{SpanContext: publishOf(e.Headers)})
+		span.AddLink(trace.Link{SpanContext: PublishSpan(e.Headers)})
 		return e, inbox.Fresh, nil
 	})
 	if !ok || outcome == "" {

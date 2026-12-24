@@ -1,6 +1,6 @@
 # Kontor
 
-Kontor is a framework for building and operating banking-grade services in Go. This repository holds its design documents, the deployment of the components of an environment, the first twelve packages of the runtime library, the command `kontor` with the six generators of step 3 and the declarations of the reference service.
+Kontor is a framework for building and operating banking-grade services in Go. This repository holds its design documents, the deployment of the components of an environment, the thirteen packages of the runtime library, the command `kontor` with the six generators of step 3 and the two subcommands of an operator, and the declarations of the reference service.
 
 ## Layout
 
@@ -11,7 +11,7 @@ Kontor is a framework for building and operating banking-grade services in Go. T
 | `deploy/` | The charts, scripts and test programs of the local environment, which `deploy/README.md` describes. |
 | `proto/` | The Protocol Buffers options that Kontor defines for contracts. |
 | `command/` | The command `kontor`, one Go module, with the JSON Schema of the service manifest. `go test ./...` in this folder runs its tests. |
-| `reference/` | The Kontor project of the reference service `incoming-payments`, with the contracts of the three services whose events it consumes. `go run ../command/kontor gen` in this folder writes its generated files, which are never edited, and creates the business functions that are missing in `services/*/internal/logic/`, which belong to the developer. |
+| `reference/` | The Kontor project of the reference service `incoming-payments`, with the contracts of the three services whose events it consumes and the project settings of the local environment. `go run ../command/kontor gen` in this folder writes its generated files, which are never edited, and creates the business functions that are missing in `services/*/internal/logic/`, which belong to the developer. |
 | `buf.yaml` | The buf workspace of all Protocol Buffers files. `buf lint` in the repository root checks them. |
 | `go.work` | The Go workspace of the modules in `runtime/`, `command/`, `reference/` and `deploy/`, which lets gopls read them from the repository root. |
 | `.claude/skills/` | The project's agent skills in the Agent Skills format. `.agents/skills/` is a link to the same folder. |

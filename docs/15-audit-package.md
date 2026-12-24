@@ -447,7 +447,7 @@ The following parts concern the audit log and belong elsewhere.
 
 - **The archive.** A later version writes the documents of the audit topic to a store that forbids changes, as the first version states.
 - **The verification of a person.** `oidc` verifies the token, and `admin` passes the person on with `With`.
-- **The approval of a second operator.** `admin` designs it. Each of the two persons gets a record of an own action.
+- **The approval of a second operator.** `17-admin-package.md` designs it. Each of the two persons gets a record of an own action, and an approval that breaks the rule gets one with the outcome `refused`.
 - **A search in the records.** The operator interface can get one in a later version. It would need an index by the object.
 - **The record of a read.** `rpc` writes it into the log.
 - **The records of the platform.** Vault, PostgreSQL, the broker and Kubernetes keep audit logs of their own for the actions of their administrators.

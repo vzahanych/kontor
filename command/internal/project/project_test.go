@@ -209,6 +209,24 @@ func TestRules(t *testing.T) {
 	}
 }
 
+func TestNameOfAnOperatorInterface(t *testing.T) {
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(reference)); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(root, "services/booking-admin")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "service.yaml"), []byte("apiVersion: kontor/v1\nservice: booking-admin\ncontracts:\n  consumes: [booking.v1.CreditBooked]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(root)
+	if want := "services/booking-admin/service.yaml: the name of a service cannot end with -admin"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("the error is %v, want %q", err, want)
+	}
+}
+
 func TestNewVersionOfAnEvent(t *testing.T) {
 	root := t.TempDir()
 	if err := os.CopyFS(root, os.DirFS(reference)); err != nil {

@@ -8,7 +8,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"kontor/runtime/db"
-	"kontor/runtime/outbox"
 )
 
 const releasedKeys = 100
@@ -28,9 +27,6 @@ const (
 		" where tenant_id = current_setting('kontor.tenant', true) and topic = $1 and key = $2" +
 		" and exists (select from kontor.held_events where tenant_id = current_setting('kontor.tenant', true)" +
 		" and topic = $1 and key = $2 and partition = $4 and position = $5)"
-	release = "-- name: InboxRelease :exec\n" +
-		"update kontor.held_keys set state = 'released', released_at = clock_timestamp()" +
-		" where tenant_id = current_setting('kontor.tenant', true) and topic = $1 and key = $2 and state = 'held'"
 	released = "-- name: InboxReleased :many\n" +
 		"select tenant_id, topic, key from kontor.held_keys where state = 'released' order by released_at limit $1"
 	lock = "-- name: InboxLock :one\n" +
@@ -51,12 +47,6 @@ type Key struct {
 	Tenant string
 	Topic  string
 	Key    []byte
-}
-
-// Release lets the held events of a key be handled. It returns false when
-// the key is not held.
-func (i *Inbox) Release(ctx context.Context, tx db.Tx, topic string, key []byte) (bool, error) {
-	return changed(tx.Exec(ctx, release, topic, column(key)))
 }
 
 // Released returns keys that are released and still have a hold, the one
@@ -108,10 +98,7 @@ func (i *Inbox) Take(ctx context.Context, tx db.Tx, topic string, key []byte) (E
 	if err != nil {
 		return Event{}, false, err
 	}
-	e.Headers = make([]outbox.Header, len(names))
-	for n, name := range names {
-		e.Headers[n] = outbox.Header{Name: name, Value: values[n]}
-	}
+	e.Headers = fromColumns(names, values)
 	i.taken.Add(ctx, 1, metric.WithAttributes(topicOf(topic)))
 	return e, true, nil
 }

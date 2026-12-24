@@ -47,7 +47,7 @@ A parser that reads a token in another way than the provider is a known weakness
 
 ### The validity of a token
 
-The package never asks a provider about a single token, so a token stays valid until it expires. A person who loses a role or leaves the institution can therefore act for the rest of that time. The rule for `iat` limits it to 15 minutes, whatever the provider is set to, and Keycloak issues tokens for five minutes.
+The package never asks a provider about a single token, so a token stays valid until it expires. A person who loses a role or leaves the institution can therefore act for the rest of that time. The rule for `iat` limits it to 15 minutes, whatever the provider is set to. The realm of Keycloak is set to the same 15 minutes, for the reason that `17-admin-package.md` gives.
 
 The alternative is token introspection, in which a service asks the provider about every token. It would end the rights of a person at once. It would also make the provider a part of every request, and each service would need an own login at the provider.
 
@@ -96,7 +96,7 @@ Every proof contains a random value that the package has issued, the nonce. A re
 
 A process creates a new nonce when a client needs one and the present one is a minute old. It accepts a nonce for two minutes after its creation, so a client can use one for at least a minute. It keeps the identifiers of the accepted proofs with their nonce and drops both together. An identifier is stored only after all other checks, so nobody without a valid token can fill the memory.
 
-The cost is a second request at the beginning, because a client has no nonce for its first one. The nonce is checked before the two signatures, so the first request costs almost nothing. The requests of a client have to reach the same replica, or each of them is repeated. A Kubernetes Service fulfils this for a client that keeps its connection open. A proxy that distributes single requests does not, which concerns the design of `admin`.
+The cost is a second request at the beginning, because a client has no nonce for its first one. The nonce is checked before the two signatures, so the first request costs almost nothing. The requests of a client have to reach the same replica, or each of them is repeated. A Kubernetes Service fulfils this for a client that keeps its connection open. A proxy that distributes single requests does not, so the entry point of `17-admin-package.md` distributes connections.
 
 A window for `iat` without a nonce was the alternative. The same proof would then be accepted once by each replica within the window, unless the replicas shared a store for the used proofs.
 
@@ -309,7 +309,7 @@ Keycloak imports the realm only when it does not exist. The local realm held no 
 
 The package is tested in two ways, as the earlier packages are.
 
-The first group of tests needs no environment. A stand-in for a provider serves a discovery document and keys over a connection of `identity`, and it signs tokens of every kind. The tests cover each row of the two tables of rules with a token or a proof that breaks this one rule, and each row of the table of errors. They cover a proof that is used twice, one with the nonce of another process, and nonces after one and after two minutes. For the keys they cover a new key, a withdrawn one, many tokens with unknown keys, an outage of 14 and of 16 minutes on the simulated clock of `testing/synctest`, a redirect, a document with another issuer and an answer that is too large. They also cover a request that is given up while the keys are read, a nonce that ends during that time, each refused setting, two providers with the same `sub`, and that no log line contains a token.
+The first group of tests needs no environment. The package `oidc/oidctest` builds the tokens and the proofs, for the tests of `admin` as well. A stand-in for a provider serves a discovery document and keys over a connection of `identity`, and it signs tokens of every kind. The tests cover each row of the two tables of rules with a token or a proof that breaks this one rule, and each row of the table of errors. They cover a proof that is used twice, one with the nonce of another process, and nonces after one and after two minutes. For the keys they cover a new key, a withdrawn one, many tokens with unknown keys, an outage of 14 and of 16 minutes on the simulated clock of `testing/synctest`, a redirect, a document with another issuer and an answer that is too large. They also cover a request that is given up while the keys are read, a nonce that ends during that time, each refused setting, two providers with the same `sub`, and that no log line contains a token.
 
 The second group runs in the local environment. The job `check-runtime-oidc` of the chart `check` runs a program of the folder `deploy/oidc/` under the service account `incoming-payments`, which passes every request that it receives to the package. The program of the folder `deploy/login/` logs in as a person and sends the requests. It keeps its own code for tokens and proofs, so the package is not tested against itself. The package is complete when the two programs show seven things, and the local environment shows all of them.
 
@@ -342,8 +342,8 @@ The program `login` creates what the tests of part 3 need, which are three perso
 The following parts concern persons and belong elsewhere.
 
 - **The operator interface.** `admin` has the listener, compares tenant and role, and writes the audit record.
-- **The login.** The command `kontor login` runs the authorisation code flow, creates the key and signs the proofs. How it stores the key and the token between two calls, and how it reaches Keycloak from the machine of a person, is designed with `kontor events` and `admin`.
-- **The approval of a second operator.** `admin` compares the identifiers of the two persons.
+- **The login.** The command `kontor login` runs the authorisation code flow, creates the key and signs the proofs. How it stores the key and the token between two calls, and how it reaches Keycloak from the machine of a person, is described in `17-admin-package.md`.
+- **The approval of a second operator.** `admin` compares the identifiers and the providers of the two persons.
 - **The tokens of users on RPC.** They belong to a later version.
 - **The administration of a provider.** The package reads from a provider and changes nothing there.
 - **The project settings.** The format of `kontor.yaml` is still open, and the deployment generator writes the file of the environment from it.
@@ -382,6 +382,6 @@ The following points are known and not solved by the design of the package.
 - **The kind of the second factor.** A one-time code can be entered on a forged login page, and a passkey cannot. The common devices for passkeys sign with P-256, which the founding description excludes for every purpose. An exception for this purpose is a decision about the founding description.
 - **The first login.** A new person needs a password and a second factor, and the way in which both reach the person is not designed. Whoever holds the first password alone must not be able to register the second factor.
 - **The records of the provider.** Keycloak decides who becomes an operator, so its record of logins and of changed groups belongs to the evidence of an audit. Whether the realm keeps such a record and for how long is not set.
-- **Persons with two accounts.** The same human being can have an account at two providers and then has two identifiers. The rule of `admin` that a second person approves an action cannot see this. An environment should declare one provider for its operators.
+- **Persons with two accounts.** The same human being can have an account at two providers and then has two identifiers. `admin` therefore demands that the two persons of an approval come from the same provider. In the audit log the two identifiers still look like two persons.
 - **The JDK of Keycloak.** The copy of the JDK is not needed when the image of Keycloak contains OpenJDK 25 itself. Until then a security release of the JDK has to be followed for two images.
 - **The database connection of Keycloak.** With OpenJDK 25 Keycloak could negotiate the group of PostgreSQL itself and would not need the PgBouncer in its pod. This was not tried.
