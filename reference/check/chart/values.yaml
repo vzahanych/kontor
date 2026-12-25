@@ -1,0 +1,115 @@
+# The images of the running components, which check.sh reads from their pods,
+# and the image of Flyway, which env.sh names.
+images:
+  vault: ""
+  postgresql: ""
+  kafka: ""
+  flyway: ""
+
+# The OpenSSL configuration of the platform chart, which sets the key exchange
+# group for psql.
+opensslConfig: ""
+
+# A data key of the service gateway in the form in which only Vault can read
+# it. check.sh requests it for the program fieldcrypt.
+gatewayDataKey: ""
+
+# The number of the run, which is part of every payment identifier of the
+# program service.
+run: ""
+
+# Each program is a folder beside the chart that tests a package of the
+# runtime library or the generated program of incoming-payments. check.sh
+# builds it and copies it to the node, and a job runs it as a process of
+# incoming-payments, with the probes of a service where the program serves
+# them. The job of a program with the key hook starts when the other jobs have
+# ended, and the ones with a lower number run first. The program eventstore is
+# a hook, because it commits rows of the outbox table that the program outbox
+# counts, and so do the programs audit and fieldcrypt. The program events is a
+# hook, because its consumer takes the events of every released key, and the
+# program inbox releases some. The events that it consumes come from a second
+# job with the same program and the certificate of the service gateway. The
+# jobs of the program service come last, because the roles that they test share
+# the consumer group and the outbox with the programs before them. The job rpc
+# follows them, because it replaces the replicas of a role and reads a payment
+# that the job service-publish has published. The job admin releases a key that
+# the job service has seen held, after admin-publish has published the payment
+# that the held events miss.
+programs:
+  - name: identity
+  - name: db
+  - name: inbox
+  - name: jobs
+  - name: oidc
+  - name: outbox
+  - name: eventstore
+    hook: 0
+  - name: audit
+    hook: 0
+  - name: fieldcrypt
+    hook: 0
+    vaultProxy: true
+    args: ["{{ .Values.gatewayDataKey }}"]
+  - name: events
+    hook: 0
+  - name: events-publish
+    program: events
+    args: [publish]
+    identity: gateway
+  - name: telemetry
+    probes: true
+  - name: service-publish
+    hook: 2
+    program: service
+    args: [publish, "{{ .Values.run }}"]
+    identity: gateway
+  - name: service
+    hook: 3
+    args: ["{{ .Values.run }}"]
+  - name: rpc
+    hook: 4
+    program: service
+    args: [call, "{{ .Values.run }}"]
+    identity: gateway
+  - name: admin-publish
+    hook: 5
+    program: service
+    args: [publish-late, "{{ .Values.run }}"]
+    identity: gateway
+  - name: admin
+    hook: 6
+    program: service
+    args: [admin, "{{ .Values.run }}"]
+
+# The roles of the generated program of incoming-payments, which run while the
+# five jobs of the program service test them.
+roles:
+  - name: api
+    replicas: 2
+  - name: consumer
+    replicas: 2
+  - name: relay
+    replicas: 1
+  - name: jobs
+    replicas: 2
+  - name: admin
+    replicas: 2
+
+# Each identity is a service account that requests the certificate of the same
+# name from Vault. Each check is a script in files/ and the image it runs in.
+identities:
+  - name: incoming-payments
+    checks:
+      - script: service-database.sh
+        image: postgresql
+      - script: service-kafka.sh
+        image: kafka
+      - script: service-telemetry.sh
+        image: kafka
+  - name: incoming-payments-migration
+    checks:
+      - script: migration-database.sh
+        image: postgresql
+      - script: migration-flyway.sh
+        image: flyway
+        migrations: [kontor, service, declared]

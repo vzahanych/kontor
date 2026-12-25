@@ -53,13 +53,13 @@ func main() {
 	}
 }
 
-func run(name string, run role) error {
+func run(name string, work role) error {
 	t, err := telemetry.Start(telemetry.Config{Service: service, Role: name})
 	if err != nil {
 		return err
 	}
 	ctx := t.Context()
-	err = serve(ctx, t, run)
+	err = serve(ctx, t, work)
 	// A process that is stopped while it starts has not failed.
 	if stop := context.Cause(ctx); stop != nil && errors.Is(err, stop) {
 		return nil
@@ -67,7 +67,7 @@ func run(name string, run role) error {
 	return err
 }
 
-func serve(ctx context.Context, t *telemetry.Telemetry, run role) error {
+func serve(ctx context.Context, t *telemetry.Telemetry, work role) error {
 	id, err := identity.Start(ctx, identity.Config{Service: service})
 	if err != nil {
 		return err
@@ -81,7 +81,7 @@ func serve(ctx context.Context, t *telemetry.Telemetry, run role) error {
 		return err
 	}
 	defer pool.Close()
-	return run(ctx, id, pool, t.Ready)
+	return work(ctx, id, pool, t.Ready)
 }
 
 func open(ctx context.Context, id *identity.Identity) (*gen.Service, error) {

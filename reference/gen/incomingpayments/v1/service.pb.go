@@ -11,7 +11,8 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
-	v1 "reference/gen/payment/v1"
+	v11 "reference/gen/payment/v1"
+	v1 "reference/gen/transfer/v1"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -133,11 +134,11 @@ func (x *GetIncomingPaymentRequest) GetPaymentId() string {
 }
 
 type GetIncomingPaymentResponse struct {
-	state   protoimpl.MessageState  `protogen:"open.v1"`
-	Summary *IncomingPaymentSummary `protobuf:"bytes,1,opt,name=summary,proto3" json:"summary,omitempty"`
-	Payment *v1.Payment             `protobuf:"bytes,2,opt,name=payment,proto3" json:"payment,omitempty"`
+	state    protoimpl.MessageState  `protogen:"open.v1"`
+	Summary  *IncomingPaymentSummary `protobuf:"bytes,1,opt,name=summary,proto3" json:"summary,omitempty"`
+	Transfer *v1.IncomingTransfer    `protobuf:"bytes,2,opt,name=transfer,proto3" json:"transfer,omitempty"`
 	// Set when the credit was rejected, and kept after the return.
-	RejectionReason v1.CreditRejectionReason `protobuf:"varint,3,opt,name=rejection_reason,json=rejectionReason,proto3,enum=payment.v1.CreditRejectionReason" json:"rejection_reason,omitempty"`
+	RejectionReason v11.CreditRejectionReason `protobuf:"varint,3,opt,name=rejection_reason,json=rejectionReason,proto3,enum=payment.v1.CreditRejectionReason" json:"rejection_reason,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -179,18 +180,18 @@ func (x *GetIncomingPaymentResponse) GetSummary() *IncomingPaymentSummary {
 	return nil
 }
 
-func (x *GetIncomingPaymentResponse) GetPayment() *v1.Payment {
+func (x *GetIncomingPaymentResponse) GetTransfer() *v1.IncomingTransfer {
 	if x != nil {
-		return x.Payment
+		return x.Transfer
 	}
 	return nil
 }
 
-func (x *GetIncomingPaymentResponse) GetRejectionReason() v1.CreditRejectionReason {
+func (x *GetIncomingPaymentResponse) GetRejectionReason() v11.CreditRejectionReason {
 	if x != nil {
 		return x.RejectionReason
 	}
-	return v1.CreditRejectionReason(0)
+	return v11.CreditRejectionReason(0)
 }
 
 type ListIncomingPaymentsRequest struct {
@@ -391,13 +392,13 @@ var File_incomingpayments_v1_service_proto protoreflect.FileDescriptor
 
 const file_incomingpayments_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"!incomingpayments/v1/service.proto\x12\x13incomingpayments.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18payment/v1/payment.proto\"D\n" +
+	"!incomingpayments/v1/service.proto\x12\x13incomingpayments.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18payment/v1/payment.proto\x1a\x1atransfer/v1/transfer.proto\"D\n" +
 	"\x19GetIncomingPaymentRequest\x12'\n" +
 	"\n" +
-	"payment_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tpaymentId\"\xfa\x01\n" +
+	"payment_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tpaymentId\"\x86\x02\n" +
 	"\x1aGetIncomingPaymentResponse\x12M\n" +
-	"\asummary\x18\x01 \x01(\v2+.incomingpayments.v1.IncomingPaymentSummaryB\x06\xbaH\x03\xc8\x01\x01R\asummary\x125\n" +
-	"\apayment\x18\x02 \x01(\v2\x13.payment.v1.PaymentB\x06\xbaH\x03\xc8\x01\x01R\apayment\x12V\n" +
+	"\asummary\x18\x01 \x01(\v2+.incomingpayments.v1.IncomingPaymentSummaryB\x06\xbaH\x03\xc8\x01\x01R\asummary\x12A\n" +
+	"\btransfer\x18\x02 \x01(\v2\x1d.transfer.v1.IncomingTransferB\x06\xbaH\x03\xc8\x01\x01R\btransfer\x12V\n" +
 	"\x10rejection_reason\x18\x03 \x01(\x0e2!.payment.v1.CreditRejectionReasonB\b\xbaH\x05\x82\x01\x02\x10\x01R\x0frejectionReason\"\xbf\x01\n" +
 	"\x1bListIncomingPaymentsRequest\x12N\n" +
 	"\x06status\x18\x01 \x01(\x0e2*.incomingpayments.v1.IncomingPaymentStatusB\n" +
@@ -452,13 +453,13 @@ var file_incomingpayments_v1_service_proto_goTypes = []any{
 	(*ListIncomingPaymentsRequest)(nil),  // 3: incomingpayments.v1.ListIncomingPaymentsRequest
 	(*ListIncomingPaymentsResponse)(nil), // 4: incomingpayments.v1.ListIncomingPaymentsResponse
 	(*IncomingPaymentSummary)(nil),       // 5: incomingpayments.v1.IncomingPaymentSummary
-	(*v1.Payment)(nil),                   // 6: payment.v1.Payment
-	(v1.CreditRejectionReason)(0),        // 7: payment.v1.CreditRejectionReason
+	(*v1.IncomingTransfer)(nil),          // 6: transfer.v1.IncomingTransfer
+	(v11.CreditRejectionReason)(0),       // 7: payment.v1.CreditRejectionReason
 	(*timestamppb.Timestamp)(nil),        // 8: google.protobuf.Timestamp
 }
 var file_incomingpayments_v1_service_proto_depIdxs = []int32{
 	5,  // 0: incomingpayments.v1.GetIncomingPaymentResponse.summary:type_name -> incomingpayments.v1.IncomingPaymentSummary
-	6,  // 1: incomingpayments.v1.GetIncomingPaymentResponse.payment:type_name -> payment.v1.Payment
+	6,  // 1: incomingpayments.v1.GetIncomingPaymentResponse.transfer:type_name -> transfer.v1.IncomingTransfer
 	7,  // 2: incomingpayments.v1.GetIncomingPaymentResponse.rejection_reason:type_name -> payment.v1.CreditRejectionReason
 	0,  // 3: incomingpayments.v1.ListIncomingPaymentsRequest.status:type_name -> incomingpayments.v1.IncomingPaymentStatus
 	5,  // 4: incomingpayments.v1.ListIncomingPaymentsResponse.payments:type_name -> incomingpayments.v1.IncomingPaymentSummary

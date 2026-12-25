@@ -2,7 +2,7 @@
 
 `events` is the package of the runtime library that turns an event into a record of the broker and back, and that runs the consumer of a service. It is the seventh package in the order of implementation, because its envelope is stored through `outbox` and `eventstore` and its consumer works on the tables of `inbox`.
 
-This document describes the design of the package. It implements the section "Consuming an event" of the first version, and it does not repeat the reasons of that section. The package is written in the folder `runtime/events/`. What the document states about the broker client franz-go was read in the source of its version 1.22.4 or observed in the tests of the package, and the section "Tests" names what was observed against the Kafka 4.4.0 and the PostgreSQL 18.7 of the local environment.
+This document describes the design of the package. It implements the section "Consuming an event" of the first version, and it does not repeat the reasons of that section. The package is written in the folder `runtime/events/`. What the document states about the broker client was observed with confluent-kafka-go 2.16.1 in the tests of the package `runtime/internal/broker`, which `06-outbox-package.md` describes, and the section "Tests" names what was observed against the Kafka 4.4.0 and the PostgreSQL 18.7 of the local environment.
 
 ## Task
 
@@ -117,11 +117,12 @@ The following values are fixed in the package and are no settings.
 | Wait after an outage | 1 second, doubled after each further one up to 10 seconds |
 | Records that a partition reads ahead | 1 MiB, and reading continues below half of it |
 | Interval of the confirmations | 1 second |
-| Time limit of a confirmation when a partition is given away or the process stops | 5 seconds |
+| Time limit for leaving the group | 10 seconds |
 | Time that a replica has to give a partition away | 60 seconds |
 | Interval at which released keys are read | 10 seconds |
 | Interval at which old entries are removed | 1 hour |
-| Age at which a connection to a broker ends | 1 hour, plus a random time of up to 6 minutes |
+| Interval at which a removed event is reported | 5 seconds |
+| Age at which the client is replaced | 1 hour, plus a random time of up to 6 minutes |
 | Longest value of the envelope and longest key | 255 bytes |
 
 `EntryAge` is a setting, because it follows from the topics, as the section "Removing old entries" of `09-inbox-package.md` explains.
@@ -190,21 +191,21 @@ One loop polls the client and hands the records to the queues of the partitions 
 
 An event is confirmed to the broker after its last transaction has committed. The goroutine marks the record, and the client sends the marks once a second. A process that ends without a stop repeats the events of the last second at most, and `inbox` recognises them.
 
-A connection to a broker ends at its first request after its age, and the client opens a new one with the current certificate and sends the request again. The relay replaces its whole client for this purpose. A consumer that did so would leave its group every hour, and each time the partitions of all replicas would move.
+The consumer replaces its client when it is one hour old, plus a random time of up to six minutes, as the relay does. A connection that stays open is not authenticated again, and the client keeps the certificate that it was created with. The consumer finishes the events in hand, leaves the group and joins it again with the new client. Its partitions move to the other replicas and some of them return, so every replica causes two moves an hour. No event is lost or handled twice by a move, and a partition that moves waits for a few seconds. A fixed member name would avoid the moves, but the partitions of a pod that has ended would then wait for 45 seconds until its session expires.
 
 ### Moving a partition
 
 The broker moves partitions when a replica starts or stops. The consumer uses the cooperative protocol, in which a replica keeps the partitions that do not move and goes on handling them.
 
-A replica gives a partition away in three steps. It finishes the event in hand, drops the records that wait behind it, and confirms what it has finished. The next replica then starts at the first event without an outcome. The client waits with a move while the loop hands records over, so no record of a partition arrives after the partition is given away.
+A replica gives a partition away in three steps. It finishes the event in hand, drops the records that wait behind it, and confirms what it has finished. The next replica then starts at the first event without an outcome. The client moves partitions only while the loop asks it for a record, so no record of a partition arrives after the partition is given away. It confirms the finished events before the next replica begins.
 
 The event in hand has 60 seconds, which exceeds the 35 seconds after which the server ends a transaction. An event between two attempts is not finished: its wait ends at once, and the next replica begins its attempts anew.
 
-A replica that the broker has removed from the group, for example after a pause of the whole process, learns of it afterwards. Another replica can have begun with its partitions by then. Both can work on the same event, and the entry of the inbox decides which transaction commits, as the section "The outcome of an event" of `09-inbox-package.md` describes. The removed replica confirms nothing.
+A replica that the broker has removed from the group, for example after a pause of the whole process, learns of it afterwards. Another replica can have begun with its partitions by then. Both can work on the same event, and the entry of the inbox decides which transaction commits, as the section "The outcome of an event" of `09-inbox-package.md` describes. The broker accepts no confirmation of the removed replica.
 
 ### Events that the broker has removed
 
-A partition stops when the broker has removed its next event before it was handled, which happens when a consumer stands still for longer than the topic keeps its records. The client reports an error every five seconds, the consumer logs and counts it, and the other partitions continue.
+A partition stops when the broker has removed its next event before it was handled, which happens when a consumer stands still for longer than the topic keeps its records. The consumer logs and counts this every five seconds, and the other partitions continue.
 
 The client would continue at the oldest or the newest record by default. Either way the service would miss events of payments without anyone deciding so. The state of the affected objects has to be repaired first, and a person then sets the position of the group.
 
@@ -221,7 +222,7 @@ Neither task needs one chosen replica. The package `jobs` could run each of them
 
 ## The stop
 
-`Run` returns when its context ends, which is the stop signal in a service. It ends the poll, finishes the event in hand of every partition and of the released keys, confirms the events to the broker and leaves the group. The partitions then move to the other replicas at once.
+`Run` returns when its context ends, which is the stop signal in a service. It ends the poll, finishes the event in hand of every partition and of the released keys, confirms the events to the broker and leaves the group. The partitions then move to the other replicas at once. A stop that falls into a move of partitions waits until the move has ended. The client sends no confirmation during a move, and the broker refuses one that arrives then, because the group has a new generation when the broker reads it. The consumer therefore runs its client until the broker has confirmed every finished event, which took four seconds at most in the trials. It gives this up after eight seconds and leaves the group within 10 seconds in all. The events without a confirmation are then delivered again, and the inbox handles none of them twice.
 
 The stop signal ends every wait and never a transaction. An event that waits for its next attempt or for the database keeps its place and is delivered again.
 
@@ -240,7 +241,7 @@ The span `events.handle` continues the trace of the header `traceparent`, so it 
 | `kontor.events.waiting` | Gauge | The records behind the last finished one, over the partitions of the process | `topic` |
 
 - **`outcome`** has the values of the table in the section "Handling an event".
-- **`cause`** is `function` for an attempt that counts, the name of the component for an error that does not, which is `database` or `vault`, and `read` for a partition that cannot be read.
+- **`cause`** is `function` for an attempt that counts, the name of the component for an error that does not, which is `database` or `vault`, and `read` for a partition or a broker that cannot be read. An error of the broker belongs to no single topic, so its count has no attribute `topic`.
 
 The two histograms leave out the held events that were released, whose delay is the time of an operator. The sum of `kontor.events.waiting` over the replicas shows whether a service keeps up, and the scaling of the consumers in step 5 can use it.
 
@@ -259,11 +260,9 @@ The package needs four things from the environment, and the local environment pr
 
 The package is tested in two ways, as the earlier packages are.
 
-The first group of tests needs no environment. It uses the stand-in for the pooler and `kfake`, the stand-in for the broker that comes with franz-go, on the simulated clock of `testing/synctest`. The tests cover the envelope and each way in which it can be unreadable, every outcome, the waits between the attempts, a database that is missing before and during the call, the independence of the partitions, the limit for reading ahead, a move of partitions to a second replica, events that the broker has removed, the released keys, the removal of old entries, the age of a connection and the telemetry.
+The first group of tests needs no environment. It uses the stand-in for the pooler and the simulated broker `brokertest` on the simulated clock of `testing/synctest`. The tests cover the envelope and each way in which it can be unreadable, every outcome, the waits between the attempts, a database that is missing before and during the call, the independence of the partitions, the limit for reading ahead, a move of partitions to a second replica, events that the broker has removed, the released keys, the removal of old entries, the replacement of the client and the telemetry. The tests of `runtime/internal/broker` cover the same steps of the group with the real client.
 
-The test of the move needs the build tag `synctests`. The client waits for a mutex while its group assigns partitions, and the simulated clock stands still during such a wait. The tag makes franz-go use mutexes that the clock recognises. `go test -tags synctests ./...` runs all tests, and without the tag the test of the move is left out.
-
-The second group runs in the local environment as the job `check-runtime-events` of the chart `check`, with a program of the folder `deploy/events/`. The service `incoming-payments` may not write to a topic that it consumes, so a second job, `check-runtime-events-publish`, publishes the events with the certificate of the service `gateway`, which the chart gives the right to write to `gateway.v1` for the duration of the test. The package is complete when the job shows ten things.
+The second group runs in the local environment as the job `check-runtime-events` of the chart `check`, with a program of the folder `reference/check/events/`. The service `incoming-payments` may not write to a topic that it consumes, so a second job, `check-runtime-events-publish`, publishes the events with the certificate of the service `gateway`, which the chart gives the right to write to `gateway.v1` for the duration of the test. The package is complete when the job shows ten things.
 
 1. Two replicas handle 200 events of 20 keys while partitions move from the first to the second. The business function sees each event once and the events of a key in their order.
 2. A record that the broker holds twice is handled once.

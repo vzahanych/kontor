@@ -311,7 +311,7 @@ The package is tested in two ways, as the earlier packages are.
 
 The first group of tests needs no environment. The package `oidc/oidctest` builds the tokens and the proofs, for the tests of `admin` as well. A stand-in for a provider serves a discovery document and keys over a connection of `identity`, and it signs tokens of every kind. The tests cover each row of the two tables of rules with a token or a proof that breaks this one rule, and each row of the table of errors. They cover a proof that is used twice, one with the nonce of another process, and nonces after one and after two minutes. For the keys they cover a new key, a withdrawn one, many tokens with unknown keys, an outage of 14 and of 16 minutes on the simulated clock of `testing/synctest`, a redirect, a document with another issuer and an answer that is too large. They also cover a request that is given up while the keys are read, a nonce that ends during that time, each refused setting, two providers with the same `sub`, and that no log line contains a token.
 
-The second group runs in the local environment. The job `check-runtime-oidc` of the chart `check` runs a program of the folder `deploy/oidc/` under the service account `incoming-payments`, which passes every request that it receives to the package. The program of the folder `deploy/login/` logs in as a person and sends the requests. It keeps its own code for tokens and proofs, so the package is not tested against itself. The package is complete when the two programs show seven things, and the local environment shows all of them.
+The second group runs in the local environment. The job `check-runtime-oidc` of the chart `check` runs a program of the folder `reference/check/oidc/` under the service account `incoming-payments`, which passes every request that it receives to the package. The program of the folder `reference/check/login/` logs in as a person and sends the requests. It keeps its own code for tokens and proofs, so the package is not tested against itself. The package is complete when the two programs show seven things, and the local environment shows all of them.
 
 1. The service reads the keys of Keycloak over a connection with SecP384r1MLKEM1024.
 2. A person of the group `/operators` who logged in with two factors is accepted, with the identifier, the tenants and the role `operator`.
@@ -346,7 +346,7 @@ The following parts concern persons and belong elsewhere.
 - **The approval of a second operator.** `admin` compares the identifiers and the providers of the two persons.
 - **The tokens of users on RPC.** They belong to a later version.
 - **The administration of a provider.** The package reads from a provider and changes nothing there.
-- **The project settings.** The format of `kontor.yaml` is still open, and the deployment generator writes the file of the environment from it.
+- **The project settings.** The section "The project settings" of the first version describes the format of `kontor.yaml`, and the deployment generator writes the file of the environment from it.
 
 ## Decisions
 

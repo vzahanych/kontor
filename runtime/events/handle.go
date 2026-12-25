@@ -9,7 +9,6 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -19,6 +18,7 @@ import (
 	"kontor/runtime/db"
 	"kontor/runtime/inbox"
 	"kontor/runtime/internal/attempt"
+	"kontor/runtime/internal/broker"
 	"kontor/runtime/internal/observe"
 	"kontor/runtime/outbox"
 )
@@ -47,7 +47,7 @@ type lasting struct {
 
 // record gives a record of the broker its outcome. It returns false when ctx
 // ended before.
-func (c *Consumer) record(ctx context.Context, record *kgo.Record) bool {
+func (c *Consumer) record(ctx context.Context, record *broker.Record) bool {
 	start := time.Now()
 	e := inbox.Event{
 		Topic:     record.Topic,

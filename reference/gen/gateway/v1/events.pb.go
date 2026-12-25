@@ -12,7 +12,7 @@ import (
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	_ "kontor/runtime/contract"
-	v1 "reference/gen/payment/v1"
+	v1 "reference/gen/transfer/v1"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -25,32 +25,33 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// PaymentMessageReceived is published when a payment arrived from another
-// bank. The gateway creates the payment_id, by which every service then names
-// the payment.
-type PaymentMessageReceived struct {
+// IncomingTransferReceived is published when a transfer to a customer has
+// arrived and its network can no longer take it back. The gateway creates the
+// transfer_id, which incoming-payments and the services behind it use as the
+// payment_id.
+type IncomingTransferReceived struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	PaymentId     string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
-	Payment       *v1.Payment            `protobuf:"bytes,2,opt,name=payment,proto3" json:"payment,omitempty"`
+	TransferId    string                 `protobuf:"bytes,1,opt,name=transfer_id,json=transferId,proto3" json:"transfer_id,omitempty"`
+	Transfer      *v1.IncomingTransfer   `protobuf:"bytes,2,opt,name=transfer,proto3" json:"transfer,omitempty"`
 	ReceivedAt    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *PaymentMessageReceived) Reset() {
-	*x = PaymentMessageReceived{}
+func (x *IncomingTransferReceived) Reset() {
+	*x = IncomingTransferReceived{}
 	mi := &file_gateway_v1_events_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *PaymentMessageReceived) String() string {
+func (x *IncomingTransferReceived) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*PaymentMessageReceived) ProtoMessage() {}
+func (*IncomingTransferReceived) ProtoMessage() {}
 
-func (x *PaymentMessageReceived) ProtoReflect() protoreflect.Message {
+func (x *IncomingTransferReceived) ProtoReflect() protoreflect.Message {
 	mi := &file_gateway_v1_events_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -62,37 +63,36 @@ func (x *PaymentMessageReceived) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use PaymentMessageReceived.ProtoReflect.Descriptor instead.
-func (*PaymentMessageReceived) Descriptor() ([]byte, []int) {
+// Deprecated: Use IncomingTransferReceived.ProtoReflect.Descriptor instead.
+func (*IncomingTransferReceived) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_events_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *PaymentMessageReceived) GetPaymentId() string {
+func (x *IncomingTransferReceived) GetTransferId() string {
 	if x != nil {
-		return x.PaymentId
+		return x.TransferId
 	}
 	return ""
 }
 
-func (x *PaymentMessageReceived) GetPayment() *v1.Payment {
+func (x *IncomingTransferReceived) GetTransfer() *v1.IncomingTransfer {
 	if x != nil {
-		return x.Payment
+		return x.Transfer
 	}
 	return nil
 }
 
-func (x *PaymentMessageReceived) GetReceivedAt() *timestamppb.Timestamp {
+func (x *IncomingTransferReceived) GetReceivedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ReceivedAt
 	}
 	return nil
 }
 
-// ReturnMessageSent is published when the money of a payment was sent back to
-// the bank of the debtor.
+// ReturnMessageSent is published when the money of a transfer was sent back.
 type ReturnMessageSent struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	PaymentId string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TransferId string                 `protobuf:"bytes,1,opt,name=transfer_id,json=transferId,proto3" json:"transfer_id,omitempty"`
 	// The identifier of the return message.
 	ReturnId      string                 `protobuf:"bytes,2,opt,name=return_id,json=returnId,proto3" json:"return_id,omitempty"`
 	SentAt        *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
@@ -130,9 +130,9 @@ func (*ReturnMessageSent) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_events_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *ReturnMessageSent) GetPaymentId() string {
+func (x *ReturnMessageSent) GetTransferId() string {
 	if x != nil {
-		return x.PaymentId
+		return x.TransferId
 	}
 	return ""
 }
@@ -156,20 +156,18 @@ var File_gateway_v1_events_proto protoreflect.FileDescriptor
 const file_gateway_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"\x17gateway/v1/events.proto\x12\n" +
-	"gateway.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17kontor/v1/options.proto\x1a\x18payment/v1/payment.proto\"\xcd\x01\n" +
-	"\x16PaymentMessageReceived\x12'\n" +
-	"\n" +
-	"payment_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tpaymentId\x125\n" +
-	"\apayment\x18\x02 \x01(\v2\x13.payment.v1.PaymentB\x06\xbaH\x03\xc8\x01\x01R\apayment\x12C\n" +
+	"gateway.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17kontor/v1/options.proto\x1a\x1atransfer/v1/transfer.proto\"\xde\x01\n" +
+	"\x18IncomingTransferReceived\x12)\n" +
+	"\vtransfer_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\n" +
+	"transferId\x12A\n" +
+	"\btransfer\x18\x02 \x01(\v2\x1d.transfer.v1.IncomingTransferB\x06\xbaH\x03\xc8\x01\x01R\btransfer\x12C\n" +
 	"\vreceived_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampB\x06\xbaH\x03\xc8\x01\x01R\n" +
-	"receivedAt:\x0e\xca\xf3\x18\n" +
-	"payment_id\"\xb1\x01\n" +
-	"\x11ReturnMessageSent\x12'\n" +
-	"\n" +
-	"payment_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tpaymentId\x12&\n" +
+	"receivedAt:\x0f\xca\xf3\x18\vtransfer_id\"\xb4\x01\n" +
+	"\x11ReturnMessageSent\x12)\n" +
+	"\vtransfer_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\n" +
+	"transferId\x12&\n" +
 	"\treturn_id\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18@R\breturnId\x12;\n" +
-	"\asent_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampB\x06\xbaH\x03\xc8\x01\x01R\x06sentAt:\x0e\xca\xf3\x18\n" +
-	"payment_idb\x06proto3"
+	"\asent_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampB\x06\xbaH\x03\xc8\x01\x01R\x06sentAt:\x0f\xca\xf3\x18\vtransfer_idb\x06proto3"
 
 var (
 	file_gateway_v1_events_proto_rawDescOnce sync.Once
@@ -185,14 +183,14 @@ func file_gateway_v1_events_proto_rawDescGZIP() []byte {
 
 var file_gateway_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_gateway_v1_events_proto_goTypes = []any{
-	(*PaymentMessageReceived)(nil), // 0: gateway.v1.PaymentMessageReceived
-	(*ReturnMessageSent)(nil),      // 1: gateway.v1.ReturnMessageSent
-	(*v1.Payment)(nil),             // 2: payment.v1.Payment
-	(*timestamppb.Timestamp)(nil),  // 3: google.protobuf.Timestamp
+	(*IncomingTransferReceived)(nil), // 0: gateway.v1.IncomingTransferReceived
+	(*ReturnMessageSent)(nil),        // 1: gateway.v1.ReturnMessageSent
+	(*v1.IncomingTransfer)(nil),      // 2: transfer.v1.IncomingTransfer
+	(*timestamppb.Timestamp)(nil),    // 3: google.protobuf.Timestamp
 }
 var file_gateway_v1_events_proto_depIdxs = []int32{
-	2, // 0: gateway.v1.PaymentMessageReceived.payment:type_name -> payment.v1.Payment
-	3, // 1: gateway.v1.PaymentMessageReceived.received_at:type_name -> google.protobuf.Timestamp
+	2, // 0: gateway.v1.IncomingTransferReceived.transfer:type_name -> transfer.v1.IncomingTransfer
+	3, // 1: gateway.v1.IncomingTransferReceived.received_at:type_name -> google.protobuf.Timestamp
 	3, // 2: gateway.v1.ReturnMessageSent.sent_at:type_name -> google.protobuf.Timestamp
 	3, // [3:3] is the sub-list for method output_type
 	3, // [3:3] is the sub-list for method input_type

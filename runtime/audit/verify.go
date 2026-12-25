@@ -8,14 +8,10 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"log/slog"
-	"net"
 	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/twmb/franz-go/pkg/kerr"
-	"github.com/twmb/franz-go/pkg/kgo"
-	"github.com/twmb/franz-go/pkg/kmsg"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -89,9 +85,9 @@ type VerifierConfig struct {
 
 // Verifier compares the published batches with the tables.
 type Verifier struct {
-	cfg     VerifierConfig
-	topic   string
-	options []kgo.Opt
+	cfg    VerifierConfig
+	topic  string
+	client broker.Client
 
 	verified metric.Int64Counter
 	findings metric.Int64Counter
@@ -100,25 +96,18 @@ type Verifier struct {
 // OpenVerifier returns when the broker has described the audit topic. It
 // repeats a failed attempt until ctx ends.
 func OpenVerifier(ctx context.Context, id *identity.Identity, cfg VerifierConfig) (*Verifier, error) {
-	return openVerifier(ctx, id, cfg, new(net.Dialer).DialContext)
-}
-
-func openVerifier(ctx context.Context, id *identity.Identity, cfg VerifierConfig, connect broker.DialFunc) (*Verifier, error) {
-	if cfg.Service == "" {
-		return nil, errors.New("audit: the configuration names no service")
-	}
-	seed, err := broker.Address(cfg.EnvironmentFile)
+	client, err := broker.Connect(id, cfg.EnvironmentFile)
 	if err != nil {
 		return nil, err
 	}
-	v := &Verifier{cfg: cfg, topic: Topic(cfg.Service), options: []kgo.Opt{
-		kgo.SeedBrokers(seed),
-		kgo.Dialer(broker.Dialer(id, connect)),
-		// A position that the topic does not hold is an error and does not
-		// move the reader.
-		kgo.ConsumeResetOffset(kgo.NoResetOffset()),
-		kgo.DisableClientMetrics(),
-	}}
+	return openVerifier(ctx, client, cfg)
+}
+
+func openVerifier(ctx context.Context, client broker.Client, cfg VerifierConfig) (*Verifier, error) {
+	if cfg.Service == "" {
+		return nil, errors.New("audit: the configuration names no service")
+	}
+	v := &Verifier{cfg: cfg, topic: Topic(cfg.Service), client: client}
 	meter := otel.Meter(scope)
 	var errs [2]error
 	v.verified, errs[0] = meter.Int64Counter("kontor.audit.verified")
@@ -126,13 +115,8 @@ func openVerifier(ctx context.Context, id *identity.Identity, cfg VerifierConfig
 	if err := errors.Join(errs[:]...); err != nil {
 		return nil, err
 	}
-	err = attempt.Await(ctx, "verifier", func(ctx context.Context) error {
-		client, err := kgo.NewClient(v.options...)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-		return broker.Describe(ctx, client, []string{v.topic})
+	err := attempt.Await(ctx, "verifier", func(ctx context.Context) error {
+		return client.Describe(ctx, []string{v.topic})
 	})
 	if err != nil {
 		return nil, err
@@ -210,61 +194,14 @@ func (v *Verifier) Verify(ctx context.Context, tx db.Tx) (done bool, err error) 
 // fetch reads the next records of the topic from a position, or from its
 // first record in a new pass. It returns the positions between which the
 // topic held records when the read began.
-func (v *Verifier) fetch(ctx context.Context, position int64, begun bool) (batches []*kgo.Record, start, end int64, err error) {
+func (v *Verifier) fetch(ctx context.Context, position int64, begun bool) (batches []*broker.Record, start, end int64, err error) {
 	ctx, cancel := context.WithTimeout(ctx, readLimit)
 	defer cancel()
-	client, err := kgo.NewClient(v.options...)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	defer client.Close()
-	if start, err = v.offset(ctx, client, -2); err != nil {
-		return nil, 0, 0, err
-	}
-	if end, err = v.offset(ctx, client, -1); err != nil {
-		return nil, 0, 0, err
-	}
+	from := &position
 	if !begun {
-		position = start
+		from = nil
 	}
-	if position < start || position >= end {
-		return nil, start, end, nil
-	}
-	client.AddConsumePartitions(map[string]map[int32]kgo.Offset{v.topic: {0: kgo.NewOffset().At(position)}})
-	wanted := int(min(end-position, stepBatches))
-	for len(batches) < wanted {
-		fetches := client.PollRecords(ctx, wanted-len(batches))
-		batches = append(batches, fetches.Records()...)
-		if err := fetches.Err(); err != nil {
-			// A slow broker lets each step verify what has arrived.
-			if len(batches) > 0 {
-				break
-			}
-			return nil, 0, 0, err
-		}
-	}
-	return batches, start, end, nil
-}
-
-// offset returns the first position of the topic for the time -2 and the one
-// behind its last record for the time -1, as the protocol defines them.
-func (v *Verifier) offset(ctx context.Context, client *kgo.Client, at int64) (int64, error) {
-	partition := kmsg.NewListOffsetsRequestTopicPartition()
-	partition.Timestamp = at
-	topic := kmsg.NewListOffsetsRequestTopic()
-	topic.Topic = v.topic
-	topic.Partitions = append(topic.Partitions, partition)
-	request := kmsg.NewPtrListOffsetsRequest()
-	request.Topics = append(request.Topics, topic)
-	response, err := request.RequestWith(ctx, client)
-	if err != nil {
-		return 0, err
-	}
-	if len(response.Topics) != 1 || len(response.Topics[0].Partitions) != 1 {
-		return 0, errors.New("audit: the broker returned no position of the audit topic")
-	}
-	answer := response.Topics[0].Partitions[0]
-	return answer.Offset, kerr.ErrorForCode(answer.ErrorCode)
+	return v.client.Read(ctx, v.cfg.Service, v.topic, from, stepBatches)
 }
 
 // compare compares a published batch with the one before it and with the

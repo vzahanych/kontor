@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package cardlimits.v1;
+
+import "kontor/v1/options.proto";
+
+service CardLimitsService {
+  rpc GetCard(GetCardRequest) returns (GetCardResponse);
+}
+
+message GetCardRequest {
+  string card_id = 1;
+}
+
+message GetCardResponse {
+  string holder_name = 1 [(kontor.v1.data_class) = DATA_CLASS_PERSONAL];
+  bool frozen = 2;
+}

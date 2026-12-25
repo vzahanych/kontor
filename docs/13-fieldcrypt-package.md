@@ -119,11 +119,11 @@ The encryption binds each value to its place through the additional data of AES-
 5. The data class
 6. The place
 
-The place of a field consists of the full name of the event, the key of the event and the path of field numbers that leads to the field, such as `incomingpayments.v1.IncomingPaymentReceived/0197c0de-…/2.5.1` for the name of the debtor. An element of a list adds its index to the path, and an entry of a map its key in quotation marks. The place of a column is the name of its table and the name of the column.
+The place of a field consists of the full name of the event, the key of the event and the path of field numbers that leads to the field, such as `incomingpayments.v1.IncomingPaymentReceived/0197c0de-…/2.5.1` for the name of the sender. An element of a list adds its index to the path, and an entry of a map its key in quotation marks. The place of a column is the name of its table and the name of the column.
 
 The binding to the key of the event goes beyond the first version, which demands the tenant, the event type and the field. It prevents the account of one payment from being placed into another payment of the same tenant. A column has no such binding, as the section "Open points" explains.
 
-The trial changed an encrypted event in four ways, and the decryption failed each time: with another tenant, with the names of the debtor and the creditor exchanged, with the identifier of another payment, and with a plain amount in place of the encrypted one.
+The trial changed an encrypted event in four ways, and the decryption failed each time: with another tenant, with the names of the sender and the receiver exchanged, with the identifier of another payment, and with a plain amount in place of the encrypted one.
 
 ### Cryptography
 
@@ -272,7 +272,7 @@ Classified content reaches a log line when a business function passes an event o
 The handler of `telemetry` therefore replaces each attribute whose value is a message. It writes the message as JSON, with each classified text replaced by its data class in brackets, as the column types do. A classified field of the type `bytes` is left out, because JSON shows bytes in Base64. A message that has no form in JSON, for example because of a text that is not valid UTF-8, is replaced by the name of its type.
 
 ```json
-{"msg":"payment received","event":{"transactionId":"TX-1","endToEndId":"[personal]","amount":{"minorUnits":"[financial]","currency":"EUR"}}}
+{"msg":"payment received","event":{"network":"sepa_sct","networkReference":"[personal]","amount":{"units":"[financial]","decimals":2,"currency":"EUR"}}}
 ```
 
 The trial showed that this also covers a message in a group of attributes and one that is bound to a logger with `With`. It does not cover a message inside another Go value, such as a struct, and a text that was made from a message before the call. The section "Open points" names both.
@@ -319,7 +319,7 @@ The package needs four things from the environment, and the local environment pr
 | Need | Provided by | In the local environment |
 | --- | --- | --- |
 | The transit engine of Vault | The script that configures Vault | Present |
-| The year keys of each service, for the present year and the three after it | The script that configures Vault, and the deployment generator from step 5 on | Present for `incoming-payments` and `gateway` |
+| The year keys of each service, for the present year and the three after it | The script that configures Vault, and the deployment generator from step 5 on | Present for the services that `environments/local.yaml` of the project lists |
 | The policy of the service for its keys and those of the services it consumes | The script that configures Vault, and the deployment generator from step 5 on | Present for `incoming-payments` |
 | The key `tenants` in the settings of the environment | The deployment generator from step 5 on | Missing, so the chart `check` adds it to the file of its jobs |
 
@@ -329,7 +329,7 @@ The package is tested in two ways, as the earlier packages are.
 
 The first group of tests needs no environment. It uses the stand-ins for Vault and for the pooler, and the simulated clock of `testing/synctest` for everything that depends on time. The tests cover every kind of field, nested messages, lists and maps, the form and the padding of a value, each way of moving a value to another place, the change of a data key after five minutes, the limit of the kept data keys, one call for several goroutines, each answer of the table in the section "Errors", an unreadable class with the validation, the arguments and destinations of a statement, the year 0, a refused tenant name, and the telemetry. The message types of these tests are built in the package `runtime/internal/classified/classifiedtest`, because no contract of the reference service has a classified list, map or field of the type `bytes`.
 
-The second group runs in the local environment as the job `check-runtime-fieldcrypt` of the chart `check`, under the service account `incoming-payments`, with a program of the folder `deploy/fieldcrypt/`. It uses the generated aggregate and queries of the reference service. The job is a hook of the chart, because it commits rows of the outbox table that the job `check-runtime-outbox` counts. The package is complete when the job shows eight things.
+The second group runs in the local environment as the job `check-runtime-fieldcrypt` of the chart `check`, under the service account `incoming-payments`, with a program of the folder `reference/check/fieldcrypt/`. It uses the generated aggregate and queries of the reference service. The job is a hook of the chart, because it commits rows of the outbox table that the job `check-runtime-outbox` counts. The package is complete when the job shows eight things.
 
 1. A payment is recorded and loaded with its plain content, and neither the events table nor the outbox contains that content.
 2. The key of a recorded event and its partition name the same year.

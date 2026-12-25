@@ -10,6 +10,6 @@
 /reference/environments/local.pem
 
 # Programs that go build leaves in their folder.
-/deploy/db/db
-/deploy/identity/identity
-/deploy/telemetry/telemetry
+/reference/check/db/db
+/reference/check/identity/identity
+/reference/check/telemetry/telemetry

@@ -32,12 +32,7 @@ begin
 
   foreach column_name in array array[
     'incoming_payment.amount',
-    'incoming_payment.creditor_account',
-    'incoming_payment.creditor_name',
-    'incoming_payment.debtor_account',
-    'incoming_payment.debtor_name',
-    'incoming_payment.end_to_end_id',
-    'incoming_payment.remittance_info'
+    'incoming_payment.transfer'
   ]::text[] loop
     select attrelid::regclass as relation, attname, attnum, ('classified_' || attname)::name as constraint_name
     into c

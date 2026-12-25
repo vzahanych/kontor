@@ -27,7 +27,7 @@ type Logic interface {
 	GetIncomingPayment(ctx context.Context, q *Queries, req *incomingpaymentsv1.GetIncomingPaymentRequest) (*incomingpaymentsv1.GetIncomingPaymentResponse, error)
 	ListIncomingPayments(ctx context.Context, q *Queries, req *incomingpaymentsv1.ListIncomingPaymentsRequest) (*incomingpaymentsv1.ListIncomingPaymentsResponse, error)
 
-	OnPaymentMessageReceived(ctx context.Context, tx *Tx, e *gatewayv1.PaymentMessageReceived) error
+	OnIncomingTransferReceived(ctx context.Context, tx *Tx, e *gatewayv1.IncomingTransferReceived) error
 	OnReturnMessageSent(ctx context.Context, tx *Tx, e *gatewayv1.ReturnMessageSent) error
 	OnManualReviewRequested(ctx context.Context, tx *Tx, e *screeningv1.ManualReviewRequested) error
 	OnScreeningCleared(ctx context.Context, tx *Tx, e *screeningv1.ScreeningCleared) error
@@ -65,7 +65,7 @@ func NewService(logic Logic, keys *fieldcrypt.Keys) (*Service, error) {
 		&incomingpaymentsv1.IncomingPaymentCreditRejected{},
 		&incomingpaymentsv1.IncomingPaymentReturned{},
 		&incomingpaymentsv1.IncomingPaymentOverdue{},
-		&gatewayv1.PaymentMessageReceived{},
+		&gatewayv1.IncomingTransferReceived{},
 		&gatewayv1.ReturnMessageSent{},
 		&screeningv1.ManualReviewRequested{},
 		&screeningv1.ScreeningCleared{},
@@ -113,7 +113,7 @@ func (s *Service) Handlers() map[string][]events.Handler {
 			handler(s, "booking", s.logic.OnCreditRejected),
 		},
 		"gateway.v1": {
-			handler(s, "gateway", s.logic.OnPaymentMessageReceived),
+			handler(s, "gateway", s.logic.OnIncomingTransferReceived),
 			handler(s, "gateway", s.logic.OnReturnMessageSent),
 		},
 		"screening.v1": {

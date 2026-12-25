@@ -7,10 +7,8 @@
 package paymentv1
 
 import (
-	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
-	_ "kontor/runtime/contract"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -24,15 +22,16 @@ const (
 )
 
 // CreditRejectionReason states why a payment cannot be credited to the account
-// of the creditor.
+// of the receiver.
 type CreditRejectionReason int32
 
 const (
-	CreditRejectionReason_CREDIT_REJECTION_REASON_UNSPECIFIED           CreditRejectionReason = 0
-	CreditRejectionReason_CREDIT_REJECTION_REASON_ACCOUNT_UNKNOWN       CreditRejectionReason = 1
-	CreditRejectionReason_CREDIT_REJECTION_REASON_ACCOUNT_CLOSED        CreditRejectionReason = 2
-	CreditRejectionReason_CREDIT_REJECTION_REASON_ACCOUNT_BLOCKED       CreditRejectionReason = 3
-	CreditRejectionReason_CREDIT_REJECTION_REASON_CURRENCY_NOT_ACCEPTED CreditRejectionReason = 4
+	CreditRejectionReason_CREDIT_REJECTION_REASON_UNSPECIFIED     CreditRejectionReason = 0
+	CreditRejectionReason_CREDIT_REJECTION_REASON_ACCOUNT_UNKNOWN CreditRejectionReason = 1
+	CreditRejectionReason_CREDIT_REJECTION_REASON_ACCOUNT_CLOSED  CreditRejectionReason = 2
+	CreditRejectionReason_CREDIT_REJECTION_REASON_ACCOUNT_BLOCKED CreditRejectionReason = 3
+	// The account takes neither this currency nor this token.
+	CreditRejectionReason_CREDIT_REJECTION_REASON_ASSET_NOT_ACCEPTED CreditRejectionReason = 4
 )
 
 // Enum value maps for CreditRejectionReason.
@@ -42,14 +41,14 @@ var (
 		1: "CREDIT_REJECTION_REASON_ACCOUNT_UNKNOWN",
 		2: "CREDIT_REJECTION_REASON_ACCOUNT_CLOSED",
 		3: "CREDIT_REJECTION_REASON_ACCOUNT_BLOCKED",
-		4: "CREDIT_REJECTION_REASON_CURRENCY_NOT_ACCEPTED",
+		4: "CREDIT_REJECTION_REASON_ASSET_NOT_ACCEPTED",
 	}
 	CreditRejectionReason_value = map[string]int32{
-		"CREDIT_REJECTION_REASON_UNSPECIFIED":           0,
-		"CREDIT_REJECTION_REASON_ACCOUNT_UNKNOWN":       1,
-		"CREDIT_REJECTION_REASON_ACCOUNT_CLOSED":        2,
-		"CREDIT_REJECTION_REASON_ACCOUNT_BLOCKED":       3,
-		"CREDIT_REJECTION_REASON_CURRENCY_NOT_ACCEPTED": 4,
+		"CREDIT_REJECTION_REASON_UNSPECIFIED":        0,
+		"CREDIT_REJECTION_REASON_ACCOUNT_UNKNOWN":    1,
+		"CREDIT_REJECTION_REASON_ACCOUNT_CLOSED":     2,
+		"CREDIT_REJECTION_REASON_ACCOUNT_BLOCKED":    3,
+		"CREDIT_REJECTION_REASON_ASSET_NOT_ACCEPTED": 4,
 	}
 )
 
@@ -80,241 +79,18 @@ func (CreditRejectionReason) EnumDescriptor() ([]byte, []int) {
 	return file_payment_v1_payment_proto_rawDescGZIP(), []int{0}
 }
 
-// Payment is a credit transfer as the bank received it.
-type Payment struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The identifier that the bank of the debtor gave the transfer.
-	TransactionId string `protobuf:"bytes,1,opt,name=transaction_id,json=transactionId,proto3" json:"transaction_id,omitempty"`
-	// The reference that the debtor gave the transfer. The creditor receives it
-	// unchanged.
-	EndToEndId string  `protobuf:"bytes,2,opt,name=end_to_end_id,json=endToEndId,proto3" json:"end_to_end_id,omitempty"`
-	Amount     *Amount `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
-	// The date on which the banks settle the transfer, as YYYY-MM-DD.
-	SettlementDate string `protobuf:"bytes,4,opt,name=settlement_date,json=settlementDate,proto3" json:"settlement_date,omitempty"`
-	Debtor         *Party `protobuf:"bytes,5,opt,name=debtor,proto3" json:"debtor,omitempty"`
-	Creditor       *Party `protobuf:"bytes,6,opt,name=creditor,proto3" json:"creditor,omitempty"`
-	RemittanceInfo string `protobuf:"bytes,7,opt,name=remittance_info,json=remittanceInfo,proto3" json:"remittance_info,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
-}
-
-func (x *Payment) Reset() {
-	*x = Payment{}
-	mi := &file_payment_v1_payment_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Payment) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Payment) ProtoMessage() {}
-
-func (x *Payment) ProtoReflect() protoreflect.Message {
-	mi := &file_payment_v1_payment_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Payment.ProtoReflect.Descriptor instead.
-func (*Payment) Descriptor() ([]byte, []int) {
-	return file_payment_v1_payment_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *Payment) GetTransactionId() string {
-	if x != nil {
-		return x.TransactionId
-	}
-	return ""
-}
-
-func (x *Payment) GetEndToEndId() string {
-	if x != nil {
-		return x.EndToEndId
-	}
-	return ""
-}
-
-func (x *Payment) GetAmount() *Amount {
-	if x != nil {
-		return x.Amount
-	}
-	return nil
-}
-
-func (x *Payment) GetSettlementDate() string {
-	if x != nil {
-		return x.SettlementDate
-	}
-	return ""
-}
-
-func (x *Payment) GetDebtor() *Party {
-	if x != nil {
-		return x.Debtor
-	}
-	return nil
-}
-
-func (x *Payment) GetCreditor() *Party {
-	if x != nil {
-		return x.Creditor
-	}
-	return nil
-}
-
-func (x *Payment) GetRemittanceInfo() string {
-	if x != nil {
-		return x.RemittanceInfo
-	}
-	return ""
-}
-
-// Amount is an amount of money above zero.
-type Amount struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// An integer in the minor unit of the currency, written as decimal digits
-	// because a classified field is a text. It fits into 64 bits.
-	MinorUnits string `protobuf:"bytes,1,opt,name=minor_units,json=minorUnits,proto3" json:"minor_units,omitempty"`
-	// The code of ISO 4217.
-	Currency      string `protobuf:"bytes,2,opt,name=currency,proto3" json:"currency,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Amount) Reset() {
-	*x = Amount{}
-	mi := &file_payment_v1_payment_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Amount) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Amount) ProtoMessage() {}
-
-func (x *Amount) ProtoReflect() protoreflect.Message {
-	mi := &file_payment_v1_payment_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Amount.ProtoReflect.Descriptor instead.
-func (*Amount) Descriptor() ([]byte, []int) {
-	return file_payment_v1_payment_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *Amount) GetMinorUnits() string {
-	if x != nil {
-		return x.MinorUnits
-	}
-	return ""
-}
-
-func (x *Amount) GetCurrency() string {
-	if x != nil {
-		return x.Currency
-	}
-	return ""
-}
-
-type Party struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// An IBAN, or the account number of a country without IBANs.
-	Account       string `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Party) Reset() {
-	*x = Party{}
-	mi := &file_payment_v1_payment_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Party) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Party) ProtoMessage() {}
-
-func (x *Party) ProtoReflect() protoreflect.Message {
-	mi := &file_payment_v1_payment_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Party.ProtoReflect.Descriptor instead.
-func (*Party) Descriptor() ([]byte, []int) {
-	return file_payment_v1_payment_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *Party) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *Party) GetAccount() string {
-	if x != nil {
-		return x.Account
-	}
-	return ""
-}
-
 var File_payment_v1_payment_proto protoreflect.FileDescriptor
 
 const file_payment_v1_payment_proto_rawDesc = "" +
 	"\n" +
 	"\x18payment/v1/payment.proto\x12\n" +
-	"payment.v1\x1a\x1bbuf/validate/validate.proto\x1a\x17kontor/v1/options.proto\"\xa7\x03\n" +
-	"\aPayment\x120\n" +
-	"\x0etransaction_id\x18\x01 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18#R\rtransactionId\x120\n" +
-	"\rend_to_end_id\x18\x02 \x01(\tB\r\xbaH\x06r\x04\x10\x01\x18#\xc8\xf3\x18\x01R\n" +
-	"endToEndId\x122\n" +
-	"\x06amount\x18\x03 \x01(\v2\x12.payment.v1.AmountB\x06\xbaH\x03\xc8\x01\x01R\x06amount\x12c\n" +
-	"\x0fsettlement_date\x18\x04 \x01(\tB:\xbaH7r523^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$R\x0esettlementDate\x121\n" +
-	"\x06debtor\x18\x05 \x01(\v2\x11.payment.v1.PartyB\x06\xbaH\x03\xc8\x01\x01R\x06debtor\x125\n" +
-	"\bcreditor\x18\x06 \x01(\v2\x11.payment.v1.PartyB\x06\xbaH\x03\xc8\x01\x01R\bcreditor\x125\n" +
-	"\x0fremittance_info\x18\a \x01(\tB\f\xbaH\x05r\x03\x18\x8c\x01\xc8\xf3\x18\x01R\x0eremittanceInfo\"w\n" +
-	"\x06Amount\x12>\n" +
-	"\vminor_units\x18\x01 \x01(\tB\x1d\xbaH\x16r\x142\x12^[1-9][0-9]{0,17}$\xc8\xf3\x18\x02R\n" +
-	"minorUnits\x12-\n" +
-	"\bcurrency\x18\x02 \x01(\tB\x11\xbaH\x0er\f2\n" +
-	"^[A-Z]{3}$R\bcurrency\"b\n" +
-	"\x05Party\x12\"\n" +
-	"\x04name\x18\x01 \x01(\tB\x0e\xbaH\ar\x05\x10\x01\x18\x8c\x01\xc8\xf3\x18\x01R\x04name\x125\n" +
-	"\aaccount\x18\x02 \x01(\tB\x1b\xbaH\x14r\x122\x10^[A-Z0-9]{1,34}$\xc8\xf3\x18\x01R\aaccount*\xf9\x01\n" +
+	"payment.v1*\xf6\x01\n" +
 	"\x15CreditRejectionReason\x12'\n" +
 	"#CREDIT_REJECTION_REASON_UNSPECIFIED\x10\x00\x12+\n" +
 	"'CREDIT_REJECTION_REASON_ACCOUNT_UNKNOWN\x10\x01\x12*\n" +
 	"&CREDIT_REJECTION_REASON_ACCOUNT_CLOSED\x10\x02\x12+\n" +
-	"'CREDIT_REJECTION_REASON_ACCOUNT_BLOCKED\x10\x03\x121\n" +
-	"-CREDIT_REJECTION_REASON_CURRENCY_NOT_ACCEPTED\x10\x04b\x06proto3"
+	"'CREDIT_REJECTION_REASON_ACCOUNT_BLOCKED\x10\x03\x12.\n" +
+	"*CREDIT_REJECTION_REASON_ASSET_NOT_ACCEPTED\x10\x04b\x06proto3"
 
 var (
 	file_payment_v1_payment_proto_rawDescOnce sync.Once
@@ -329,22 +105,15 @@ func file_payment_v1_payment_proto_rawDescGZIP() []byte {
 }
 
 var file_payment_v1_payment_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_payment_v1_payment_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_payment_v1_payment_proto_goTypes = []any{
 	(CreditRejectionReason)(0), // 0: payment.v1.CreditRejectionReason
-	(*Payment)(nil),            // 1: payment.v1.Payment
-	(*Amount)(nil),             // 2: payment.v1.Amount
-	(*Party)(nil),              // 3: payment.v1.Party
 }
 var file_payment_v1_payment_proto_depIdxs = []int32{
-	2, // 0: payment.v1.Payment.amount:type_name -> payment.v1.Amount
-	3, // 1: payment.v1.Payment.debtor:type_name -> payment.v1.Party
-	3, // 2: payment.v1.Payment.creditor:type_name -> payment.v1.Party
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	0, // [0:0] is the sub-list for method output_type
+	0, // [0:0] is the sub-list for method input_type
+	0, // [0:0] is the sub-list for extension type_name
+	0, // [0:0] is the sub-list for extension extendee
+	0, // [0:0] is the sub-list for field type_name
 }
 
 func init() { file_payment_v1_payment_proto_init() }
@@ -358,14 +127,13 @@ func file_payment_v1_payment_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_payment_v1_payment_proto_rawDesc), len(file_payment_v1_payment_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   3,
+			NumMessages:   0,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_payment_v1_payment_proto_goTypes,
 		DependencyIndexes: file_payment_v1_payment_proto_depIdxs,
 		EnumInfos:         file_payment_v1_payment_proto_enumTypes,
-		MessageInfos:      file_payment_v1_payment_proto_msgTypes,
 	}.Build()
 	File_payment_v1_payment_proto = out.File
 	file_payment_v1_payment_proto_goTypes = nil

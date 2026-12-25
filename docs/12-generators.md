@@ -73,6 +73,7 @@ go.mod                                one Go module for the project
 gen/                                  regenerated: Go messages of all contracts
   incomingpayments/v1/
   payment/v1/
+  transfer/v1/
 services/
   incoming-payments/
     internal/gen/                     regenerated: the Go package gen
@@ -180,7 +181,7 @@ alter table incoming_payment add constraint classified_amount
   check (substring(amount from 1 for 8) = 'A256GCM.'::bytea)
 ```
 
-The constraint closes a gap of the generated types. sqlc gives a parameter with a cast, as in `set debtor_name = $1::bytea`, the type `[]byte`, which the wrapped transaction of `fieldcrypt` does not recognise. PostgreSQL refuses the plain value of such a query. Its error names the constraint and not the row, because it leaves out the content of a row in a table with row-level security. A value that is meant to deceive the constraint passes, since it compares the first eight bytes alone.
+The constraint closes a gap of the generated types. sqlc gives a parameter with a cast, as in `set transfer = $1::bytea`, the type `[]byte`, which the wrapped transaction of `fieldcrypt` does not recognise. PostgreSQL refuses the plain value of such a query. Its error names the constraint and not the row, because it leaves out the content of a row in a table with row-level security. A value that is meant to deceive the constraint passes, since it compares the first eight bytes alone.
 
 The constraint of a column stays when the column is removed from `classified_columns`. A column that is no longer classified therefore needs a migration that removes the constraint.
 
@@ -196,7 +197,7 @@ An error of the block does not take back the migrations of the run, because Flyw
 
 ### Flyway
 
-The migrations run with the image `flyway/flyway` in version 13.15.0, which contains the open-source edition of Flyway under the Apache licence 2.0. Its OpenJDK 25.0.5.1 has the key exchange group `SecP384r1MLKEM1024` that PostgreSQL demands. A migration job needs five settings, which `deploy/charts/check/files/migration-flyway.sh` shows.
+The migrations run with the image `flyway/flyway` in version 13.15.0, which contains the open-source edition of Flyway under the Apache licence 2.0. Its OpenJDK 25.0.5.1 has the key exchange group `SecP384r1MLKEM1024` that PostgreSQL demands. A migration job needs five settings, which `reference/check/chart/files/migration-flyway.sh` shows.
 
 - **The group.** The Java property `jdk.tls.namedGroups` names the group, and Flyway takes the property from the variable `JAVA_ARGS`.
 - **The certificate.** The connection uses `sslmode=verify-full`, a file with the certificate and its chain, and a file with the private key in the DER format. The driver refused the same ECDSA key in the PEM format.
@@ -250,7 +251,7 @@ The methods `Value` and `Scan` make the type fail when it reaches pgx without th
 
 The type also has the methods `String`, `GoString` and `MarshalJSON`, which return the data class in brackets. A parameter struct that was written to a JSON log in the trial showed `[financial]` in place of the amount.
 
-A classified column cannot be used in a condition. The same value has a different ciphertext each time, so `where debtor_name = $1` finds no row, and sqlc accepts the query. The open points name this case.
+A classified column cannot be used in a condition. The same value has a different ciphertext each time, so `where transfer = $1` finds no row, and sqlc accepts the query. The open points name this case.
 
 ## Aggregates
 
@@ -306,7 +307,7 @@ The handler of a consumed event decrypts the message, validates it and calls the
 func (s *Service) Handlers() map[string][]events.Handler {
 	return map[string][]events.Handler{
 		"gateway.v1": {
-			handler(s, "gateway", s.logic.OnPaymentMessageReceived),
+			handler(s, "gateway", s.logic.OnIncomingTransferReceived),
 			handler(s, "gateway", s.logic.OnReturnMessageSent),
 		},
 		// The topics booking.v1 and screening.v1 follow in the same form.
@@ -401,7 +402,8 @@ The tests use the reference project, so no second set of declarations has to be 
 5. **The aggregates.** The program of the job `check-runtime-fieldcrypt` records two events of a payment and loads it with the generated code against PostgreSQL and Vault. It also expects that an event which breaks a rule of its contract and an event of another payment are not recorded. A test with pairs of declarations covers the names that collide.
 6. **The business files.** A test changes the business files of a copy of `reference/` and expects the files that the generator creates: none for a changed function and a renamed file, and one for a function that was removed or belongs to a new declaration. It also expects the error for a file without its function and the line for a function without its declaration.
 7. **The migrations in PostgreSQL.** The job of the migration certificate in the chart `check` applies the generated migrations with Flyway, twice, and expects that the second run succeeds and applies no migration. The programs that test the packages then work on these tables. The files `afterMigrate.sql` ran twice in a transaction of a trial, and the tables, policies, constraints and rights in the catalogue of PostgreSQL were the same afterwards.
-8. **The service.** A test adds four services to a copy of `reference/` and compiles what the command writes for them, because `incoming-payments` has almost every kind of declaration. One has RPC methods alone, one an aggregate and RPC methods, one consumed events and a call, and one jobs and calls to two services. The test also expects the callers in the list of the methods and no undeclared method in a client. The generated program of `incoming-payments` runs in the local environment with two replicas for each of the roles `api`, `consumer`, `jobs` and `admin` and one for `relay`. `check.sh` builds it with the business functions of the folder `deploy/service/logic/`, which the option `-overlay` of the Go command puts in the place of the business files.
+8. **The service.** A test adds four services to a copy of `reference/` and compiles what the command writes for them, because `incoming-payments` has almost every kind of declaration. One has RPC methods alone, one an aggregate and RPC methods, one consumed events and a call, and one jobs and calls to two services. The test also expects the callers in the list of the methods and no undeclared method in a client. The generated program of `incoming-payments` runs in the local environment with two replicas for each of the roles `api`, `consumer`, `jobs` and `admin` and one for `relay`. `check.sh` builds it with the business functions of the folder `reference/check/service/logic/`, which the option `-overlay` of the Go command puts in the place of the business files.
+9. **Another product.** A test runs all generators on the project `testdata/card-control`, which shares no contract and no service with `reference/`, and compiles the result. It fails when a generated file names a payment.
 
 The job `check-runtime-service-publish` publishes 40 payments of two tenants as the service `gateway`, with encrypted fields, and the job `check-runtime-service` expects ten things.
 

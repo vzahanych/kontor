@@ -6,14 +6,10 @@ package events
 
 import (
 	"context"
-	"crypto/elliptic"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -22,9 +18,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/twmb/franz-go/pkg/kfake"
-	"github.com/twmb/franz-go/pkg/kgo"
-	"github.com/twmb/franz-go/pkg/kmsg"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
@@ -46,12 +39,13 @@ import (
 	"kontor/runtime/identity/identitytest"
 	"kontor/runtime/inbox"
 	"kontor/runtime/inbox/inboxtest"
+	"kontor/runtime/internal/broker"
+	"kontor/runtime/internal/broker/brokertest"
 	"kontor/runtime/outbox"
 )
 
 const (
 	topic       = "gateway.v1"
-	seed        = "localhost:9093"
 	traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 )
 
@@ -141,26 +135,22 @@ func (c *calls) made() []string {
 }
 
 type fixture struct {
-	standin  *dbtest.Pooler
-	tables   *tables
-	cluster  *kfake.Cluster
-	pool     *db.Pool
-	producer *kgo.Client
-	open     func(ctx context.Context, topics map[string][]Handler) (*Consumer, error)
+	tables *tables
+	broker *brokertest.Broker
+	open   func(ctx context.Context, topics map[string][]Handler) (*Consumer, error)
 }
 
 // bubble runs test on the simulated clock, with a stand-in for the pooler
-// and a broker of kfake on a network inside the test. The identity starts
-// outside of the bubble, as in the tests of the package db.
+// and a simulated broker. The identity starts outside of the bubble, as in
+// the tests of the package db.
 func bubble(t *testing.T, test func(t *testing.T, f fixture)) {
 	t.Helper()
 	vault := identitytest.NewVault(identitytest.NewAuthority())
 	files := identitytest.Pod(t, vault.Authority, fmt.Sprintf(`{
 		"vault": {"address": %q},
 		"crypto": {"key_exchange": ["SecP384r1MLKEM1024"], "service_certificate": "ECDSA-P384"},
-		"database": {"poolers": {"incoming_payments": "127.0.0.1:5432"}},
-		"broker": {"bootstrap": %q}
-	}`, vault.Listen(t), seed))
+		"database": {"poolers": {"incoming_payments": "127.0.0.1:5432"}}
+	}`, vault.Listen(t)))
 	id, err := identity.Start(t.Context(), identity.Config{
 		Service:          identitytest.Service,
 		TokenFile:        files.Token,
@@ -182,48 +172,15 @@ func bubble(t *testing.T, test func(t *testing.T, f fixture)) {
 		}
 		defer pool.Close()
 
-		var network kfake.VirtualNetwork
-		cluster, err := kfake.NewCluster(
-			kfake.NumBrokers(1),
-			kfake.Ports(9093),
-			kfake.ListenFn(network.Listen),
-			kfake.SeedTopics(2, topic),
-			kfake.TLS(&tls.Config{
-				GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-					return vault.Authority.Certificate(&x509.Certificate{DNSNames: []string{"localhost"}}, elliptic.P384()), nil
-				},
-				MinVersion:       tls.VersionTLS13,
-				CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
-				ClientAuth:       tls.RequireAndVerifyClientCert,
-				ClientCAs:        vault.Authority.Roots(),
-				Time:             func() time.Time { return issued },
-			}),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer cluster.Close()
-		producer, err := kgo.NewClient(kgo.SeedBrokers(seed), kgo.RecordPartitioner(kgo.ManualPartitioner()),
-			kgo.Dialer(func(ctx context.Context, name, address string) (net.Conn, error) {
-				plain, err := network.DialContext(ctx, name, address)
-				if err != nil {
-					return nil, err
-				}
-				return tls.Client(plain, id.Client("localhost")), nil
-			}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer producer.Close()
+		simulated := brokertest.New()
+		simulated.CreateTopic(topic, 2)
 
 		in, err := inbox.New()
 		if err != nil {
 			t.Fatal(err)
 		}
-		test(t, fixture{standin, answers, cluster, pool, producer, func(ctx context.Context, topics map[string][]Handler) (*Consumer, error) {
-			return open(ctx, id, pool, in, Config{
-				Service: "incoming-payments", Topics: topics, EntryAge: 24 * time.Hour, EnvironmentFile: files.Environment,
-			}, network.DialContext)
+		test(t, fixture{answers, simulated, func(ctx context.Context, topics map[string][]Handler) (*Consumer, error) {
+			return open(ctx, simulated, pool, in, Config{Service: "incoming-payments", Topics: topics, EntryAge: 24 * time.Hour})
 		}})
 	})
 }
@@ -251,18 +208,23 @@ func (f fixture) start(t *testing.T, topics map[string][]Handler) (stop func()) 
 	})
 }
 
+// at returns a partition of the topic.
+func at(number int32) broker.Place {
+	return broker.Place{Topic: topic, Number: number}
+}
+
 // recordOf returns the record that the relay would publish for an event.
-func recordOf(t *testing.T, tx db.Tx, key string, event proto.Message) *kgo.Record {
+func recordOf(t *testing.T, tx db.Tx, key string, event proto.Message) *broker.Record {
 	t.Helper()
 	message, err := Publisher{Service: "gateway", Topic: topic}.Build(tx, key, event)
 	if err != nil {
 		t.Fatal(err)
 	}
-	record := &kgo.Record{Topic: topic, Key: message.Key, Value: message.Payload}
+	record := &broker.Record{Topic: topic, Key: message.Key, Value: message.Payload}
 	for _, header := range message.Headers {
-		record.Headers = append(record.Headers, kgo.RecordHeader{Key: header.Name, Value: header.Value})
+		record.Headers = append(record.Headers, broker.Header{Key: header.Name, Value: header.Value})
 	}
-	record.Headers = append(record.Headers, kgo.RecordHeader{Key: "traceparent", Value: []byte(traceparent)})
+	record.Headers = append(record.Headers, broker.Header{Key: "traceparent", Value: []byte(traceparent)})
 	return record
 }
 
@@ -274,37 +236,6 @@ type tenantTx struct {
 func (t tenantTx) Tenant() string { return t.tenant }
 
 var bank = tenantTx{tenant: "bank-a"}
-
-func (f fixture) publish(t *testing.T, records ...*kgo.Record) {
-	t.Helper()
-	if err := f.producer.ProduceSync(t.Context(), records...).FirstErr(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// confirmed returns the offset that the group has confirmed for a partition.
-func (f fixture) confirmed(t *testing.T, partition int32) int64 {
-	t.Helper()
-	request := kmsg.NewPtrOffsetFetchRequest()
-	group := kmsg.NewOffsetFetchRequestGroup()
-	group.Group = "incoming-payments"
-	request.Group = group.Group
-	request.Groups = append(request.Groups, group)
-	response, err := request.RequestWith(t.Context(), f.producer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, group := range response.Groups {
-		for _, topic := range group.Topics {
-			for _, p := range topic.Partitions {
-				if p.Partition == partition {
-					return p.Offset
-				}
-			}
-		}
-	}
-	return -1
-}
 
 func same(t *testing.T, what string, got, want []string) {
 	t.Helper()
@@ -379,7 +310,7 @@ func TestUnreadableEnvelope(t *testing.T) {
 func TestHandle(t *testing.T) {
 	bubble(t, func(t *testing.T, f fixture) {
 		var made calls
-		f.publish(t,
+		f.broker.Publish(
 			recordOf(t, bank, "payment-1", wrapperspb.String("one")),
 			recordOf(t, bank, "payment-1", durationpb.New(0)),
 			recordOf(t, tenantTx{tenant: "bank-b"}, "payment-2", wrapperspb.String("two")),
@@ -391,15 +322,15 @@ func TestHandle(t *testing.T) {
 		defer stop()
 		time.Sleep(5 * time.Second)
 		same(t, "calls", made.made(), []string{"bank-a one", "bank-b two"})
-		if offset := f.confirmed(t, 0); offset != 3 {
+		if offset := f.broker.Confirmed(at(0)); offset != 3 {
 			t.Errorf("the group confirmed the offset %d, want 3", offset)
 		}
 
 		f.tables.set("InboxAccept", dbtest.Answer{Rows: [][]any{{false, false}}})
-		f.publish(t, recordOf(t, bank, "payment-1", wrapperspb.String("repeat")))
+		f.broker.Publish(recordOf(t, bank, "payment-1", wrapperspb.String("repeat")))
 		time.Sleep(5 * time.Second)
 		same(t, "calls", made.made(), []string{"bank-a one", "bank-b two"})
-		if offset := f.confirmed(t, 0); offset != 4 {
+		if offset := f.broker.Confirmed(at(0)); offset != 4 {
 			t.Errorf("the group confirmed the offset %d, want 4", offset)
 		}
 	})
@@ -409,7 +340,7 @@ func TestOutcomes(t *testing.T) {
 	broken := recordOf(t, bank, "payment-1", wrapperspb.String(""))
 	broken.Value = []byte{0xff}
 	for name, test := range map[string]struct {
-		record *kgo.Record
+		record *broker.Record
 		fn     func() error
 		calls  int
 		stored string
@@ -418,7 +349,7 @@ func TestOutcomes(t *testing.T) {
 		"failure":      {nil, func() error { return errors.New("a fault") }, attempts, "InboxHold a fault"},
 		"panic":        {nil, func() error { panic("a fault") }, attempts, "InboxHold the business function panicked: a fault"},
 		"bad payload":  {broken, nil, 0, "InboxHold events: the payload is no google.protobuf.StringValue"},
-		"no envelope":  {&kgo.Record{Topic: topic, Value: []byte("check")}, nil, 0, "InboxUnreadable events: the header ce_specversion"},
+		"no envelope":  {&broker.Record{Topic: topic, Value: []byte("check")}, nil, 0, "InboxUnreadable events: the header ce_specversion"},
 		"broken read":  {nil, func() error { return io.ErrUnexpectedEOF }, attempts, "InboxHold unexpected EOF"},
 		"time expired": {nil, func() error { return context.DeadlineExceeded }, attempts, "InboxHold context deadline exceeded"},
 	} {
@@ -429,7 +360,7 @@ func TestOutcomes(t *testing.T) {
 				if record == nil {
 					record = recordOf(t, bank, "payment-1", wrapperspb.String("bad"))
 				}
-				f.publish(t, record, recordOf(t, bank, "payment-2", wrapperspb.String("good")))
+				f.broker.Publish(record, recordOf(t, bank, "payment-2", wrapperspb.String("good")))
 				defer f.start(t, texts(func(_ context.Context, _ db.Tx, event *wrapperspb.StringValue) error {
 					made.add(event.Value)
 					if event.Value == "good" {
@@ -442,7 +373,7 @@ func TestOutcomes(t *testing.T) {
 				if stored := f.tables.outcomes(); len(stored) != 1 || !strings.HasPrefix(stored[0], test.stored) {
 					t.Errorf("the inbox stored %q, want %q", stored, test.stored)
 				}
-				if offset := f.confirmed(t, 0); offset != 2 {
+				if offset := f.broker.Confirmed(at(0)); offset != 2 {
 					t.Errorf("the group confirmed the offset %d, want 2", offset)
 				}
 				for n, wait := range []time.Duration{1, 2, 4, 8} {
@@ -461,7 +392,7 @@ func TestCause(t *testing.T) {
 		changed := recordOf(t, bank, "payment-1", wrapperspb.String("change"))
 		refused := recordOf(t, bank, "payment-\xff", wrapperspb.String("refuse"))
 		repeated := recordOf(t, bank, "payment-3", wrapperspb.String("refuse"))
-		id := func(record *kgo.Record) string {
+		id := func(record *broker.Record) string {
 			for _, header := range record.Headers {
 				if header.Key == idHeader {
 					return string(header.Value)
@@ -469,7 +400,7 @@ func TestCause(t *testing.T) {
 			}
 			return ""
 		}
-		f.publish(t, changed, refused)
+		f.broker.Publish(changed, refused)
 		defer f.start(t, texts(func(ctx context.Context, tx db.Tx, event *wrapperspb.StringValue) error {
 			if event.Value == "refuse" {
 				return runtime.Refuse("no account")
@@ -485,10 +416,10 @@ func TestCause(t *testing.T) {
 
 		// Another process has given the event an outcome.
 		f.tables.set("InboxRefuse", dbtest.Answer{Code: "57P01"}, dbtest.Answer{Rows: [][]any{{}}})
-		f.publish(t, repeated)
+		f.broker.Publish(repeated)
 		time.Sleep(5 * time.Second)
 		same(t, "audit records", f.tables.records(), want)
-		if offset := f.confirmed(t, 0); offset != 3 {
+		if offset := f.broker.Confirmed(at(0)); offset != 3 {
 			t.Errorf("the group confirmed the offset %d, want 3", offset)
 		}
 	})
@@ -498,7 +429,7 @@ func TestUnavailableDatabase(t *testing.T) {
 	bubble(t, func(t *testing.T, f fixture) {
 		var made calls
 		f.tables.set("InboxAccept", slices.Repeat([]dbtest.Answer{{Code: "53100"}}, 20)...)
-		f.publish(t, recordOf(t, bank, "payment-1", wrapperspb.String("one")))
+		f.broker.Publish(recordOf(t, bank, "payment-1", wrapperspb.String("one")))
 		defer f.start(t, texts(func(_ context.Context, _ db.Tx, event *wrapperspb.StringValue) error {
 			// PostgreSQL shuts down during the first calls.
 			if made.add(event.Value) <= 2*attempts {
@@ -510,14 +441,14 @@ func TestUnavailableDatabase(t *testing.T) {
 		if made := made.made(); len(made) != 0 {
 			t.Errorf("the business function was called %d times without a database", len(made))
 		}
-		if offset := f.confirmed(t, 0); offset != -1 {
+		if offset := f.broker.Confirmed(at(0)); offset != -1 {
 			t.Errorf("the group confirmed the offset %d", offset)
 		}
 		time.Sleep(4 * time.Minute)
 		if stored, made := f.tables.outcomes(), made.made(); len(stored) != 0 || len(made) != 2*attempts+1 {
 			t.Errorf("the inbox stored %q after %d calls", stored, len(made))
 		}
-		if offset := f.confirmed(t, 0); offset != 1 {
+		if offset := f.broker.Confirmed(at(0)); offset != 1 {
 			t.Errorf("the group confirmed the offset %d, want 1", offset)
 		}
 	})
@@ -527,7 +458,7 @@ func TestUnavailableDatabase(t *testing.T) {
 func TestUnavailableComponent(t *testing.T) {
 	bubble(t, func(t *testing.T, f fixture) {
 		var made calls
-		f.publish(t, recordOf(t, bank, "payment-1", wrapperspb.String("one")))
+		f.broker.Publish(recordOf(t, bank, "payment-1", wrapperspb.String("one")))
 		defer f.start(t, texts(func(_ context.Context, _ db.Tx, event *wrapperspb.StringValue) error {
 			if made.add(event.Value) <= 2*attempts {
 				return fmt.Errorf("in: %w", &runtime.Unavailable{Component: "vault", Err: errors.New("sealed")})
@@ -538,8 +469,54 @@ func TestUnavailableComponent(t *testing.T) {
 		if stored, made := f.tables.outcomes(), made.made(); len(stored) != 0 || len(made) != 2*attempts+1 {
 			t.Errorf("the inbox stored %q after %d calls", stored, len(made))
 		}
-		if offset := f.confirmed(t, 0); offset != 1 {
+		if offset := f.broker.Confirmed(at(0)); offset != 1 {
 			t.Errorf("the group confirmed the offset %d, want 1", offset)
+		}
+	})
+}
+
+// A second replica receives a partition after the first has finished and
+// confirmed its event in hand.
+func TestMove(t *testing.T) {
+	bubble(t, func(t *testing.T, f fixture) {
+		var made calls
+		var records []*broker.Record
+		for n := range 40 {
+			record := recordOf(t, bank, "payment-1", wrapperspb.String(fmt.Sprintf("%d-%02d", n%2, n/2)))
+			record.Partition = int32(n % 2)
+			records = append(records, record)
+		}
+		f.broker.Publish(records...)
+		handlers := func(replica string) map[string][]Handler {
+			return texts(func(_ context.Context, _ db.Tx, event *wrapperspb.StringValue) error {
+				time.Sleep(3 * time.Second)
+				made.add(event.Value + " " + replica)
+				return nil
+			})
+		}
+		first := f.start(t, handlers("first"))
+		time.Sleep(10 * time.Second)
+		second := f.start(t, handlers("second"))
+		time.Sleep(2 * time.Minute)
+		second()
+		first()
+		list, replicas := made.made(), map[string]bool{}
+		for partition := range 2 {
+			var got, want []string
+			for _, call := range list {
+				event, replica, _ := strings.Cut(call, " ")
+				if strings.HasPrefix(event, fmt.Sprint(partition)) {
+					got = append(got, event)
+					replicas[replica] = true
+				}
+			}
+			for n := range 20 {
+				want = append(want, fmt.Sprintf("%d-%02d", partition, n))
+			}
+			same(t, "calls", got, want)
+		}
+		if len(replicas) != 2 {
+			t.Errorf("the replicas %v handled the events, want both", replicas)
 		}
 	})
 }
@@ -552,7 +529,7 @@ func TestPartitions(t *testing.T) {
 		behind := recordOf(t, bank, "payment-1", wrapperspb.String("behind"))
 		other := recordOf(t, bank, "payment-2", wrapperspb.String("other"))
 		other.Partition = 1
-		f.publish(t, slow, behind, other)
+		f.broker.Publish(slow, behind, other)
 		stop := f.start(t, texts(func(_ context.Context, _ db.Tx, event *wrapperspb.StringValue) error {
 			if event.Value == "slow" {
 				time.Sleep(20 * time.Second)
@@ -565,7 +542,7 @@ func TestPartitions(t *testing.T) {
 		// The stop finishes the event in hand and begins no other.
 		stop()
 		same(t, "calls", made.made(), []string{"other", "slow"})
-		if first, second := f.confirmed(t, 0), f.confirmed(t, 1); first != 1 || second != 1 {
+		if first, second := f.broker.Confirmed(at(0)), f.broker.Confirmed(at(1)); first != 1 || second != 1 {
 			t.Errorf("the group confirmed the offsets %d and %d, want 1 and 1", first, second)
 		}
 	})
@@ -576,7 +553,7 @@ func TestPartitions(t *testing.T) {
 func TestReadAhead(t *testing.T) {
 	bubble(t, func(t *testing.T, f fixture) {
 		var made calls
-		var records []*kgo.Record
+		var records []*broker.Record
 		var want []string
 		text := strings.Repeat("x", 100<<10)
 		for n := range 60 {
@@ -584,7 +561,7 @@ func TestReadAhead(t *testing.T) {
 			want = append(want, fmt.Sprintf("%02d", n))
 		}
 		for _, record := range records {
-			f.publish(t, record)
+			f.broker.Publish(record)
 		}
 		consumer, err := f.open(t.Context(), texts(func(_ context.Context, _ db.Tx, event *wrapperspb.StringValue) error {
 			time.Sleep(time.Second)
@@ -625,27 +602,22 @@ func TestRemovedEvents(t *testing.T) {
 			made.add(event.Value)
 			return nil
 		})
-		f.publish(t, recordOf(t, bank, "payment-1", wrapperspb.String("one")))
+		f.broker.Publish(recordOf(t, bank, "payment-1", wrapperspb.String("one")))
 		stop := f.start(t, handlers)
 		time.Sleep(5 * time.Second)
 		stop()
 		for _, value := range []string{"two", "three", "four"} {
-			f.publish(t, recordOf(t, bank, "payment-1", wrapperspb.String(value)))
+			f.broker.Publish(recordOf(t, bank, "payment-1", wrapperspb.String(value)))
 		}
-		request := kmsg.NewPtrDeleteRecordsRequest()
-		request.TimeoutMillis = 1000
-		request.Topics = []kmsg.DeleteRecordsRequestTopic{{Topic: topic, Partitions: []kmsg.DeleteRecordsRequestTopicPartition{{Partition: 0, Offset: 3}}}}
-		if _, err := request.RequestWith(t.Context(), f.producer); err != nil {
-			t.Fatal(err)
-		}
+		f.broker.Remove(at(0), 3)
 		other := recordOf(t, bank, "payment-2", wrapperspb.String("other"))
 		other.Partition = 1
-		f.publish(t, other)
+		f.broker.Publish(other)
 		stop = f.start(t, handlers)
 		time.Sleep(time.Minute)
 		stop()
 		same(t, "calls", made.made(), []string{"one", "other"})
-		if offset := f.confirmed(t, 0); offset != 1 {
+		if offset := f.broker.Confirmed(at(0)); offset != 1 {
 			t.Errorf("the group confirmed the offset %d, want 1", offset)
 		}
 	})
@@ -694,9 +666,9 @@ func TestPrune(t *testing.T) {
 	})
 }
 
-// The connections are replaced at their age and the consumer stays in its
-// group.
-func TestConnectionAge(t *testing.T) {
+// The consumer joins its group with a new client at the age of the client and
+// loses no event.
+func TestClientAge(t *testing.T) {
 	bubble(t, func(t *testing.T, f fixture) {
 		var made calls
 		stop := f.start(t, texts(func(_ context.Context, _ db.Tx, event *wrapperspb.StringValue) error {
@@ -705,14 +677,13 @@ func TestConnectionAge(t *testing.T) {
 		}))
 		defer stop()
 		time.Sleep(10 * time.Second)
-		joins := f.cluster.Fault(kfake.Fault{Keys: []kmsg.Key{kmsg.JoinGroup}, Observe: true, Count: -1})
-		defer joins.Remove()
-		time.Sleep(connectionAge + connectionAgeSpread + time.Minute)
-		f.publish(t, recordOf(t, bank, "payment-1", wrapperspb.String("one")))
+		f.broker.Publish(recordOf(t, bank, "payment-1", wrapperspb.String("one")))
+		time.Sleep(broker.ClientAge + broker.ClientAgeSpread + time.Minute)
+		f.broker.Publish(recordOf(t, bank, "payment-1", wrapperspb.String("two")))
 		time.Sleep(10 * time.Second)
-		same(t, "calls", made.made(), []string{"one"})
-		if hits := joins.Hits(); hits != 0 {
-			t.Errorf("the consumer joined its group %d more times", hits)
+		same(t, "calls", made.made(), []string{"one", "two"})
+		if _, members := f.broker.Created(); members != 2 {
+			t.Errorf("the consumer joined its group %d times, want 2", members)
 		}
 	})
 }
@@ -747,7 +718,7 @@ func TestTelemetry(t *testing.T) {
 		otel.SetTracerProvider(tracenoop.NewTracerProvider())
 	})
 	bubble(t, func(t *testing.T, f fixture) {
-		f.publish(t,
+		f.broker.Publish(
 			recordOf(t, bank, "payment-1", wrapperspb.String("one")),
 			recordOf(t, bank, "payment-1", durationpb.New(0)),
 			recordOf(t, bank, "payment-1", wrapperspb.String("bad")),

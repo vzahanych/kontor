@@ -1,0 +1,28 @@
+apiVersion: kontor/v1
+service: card-limits
+contracts:
+  rpc: [proto/cardlimits/v1/service.proto]
+  publishes: [proto/cardlimits/v1/events.proto]
+  consumes: [cardissuer.v1.CardIssued]
+topics:
+  cardlimits.v1:
+    partitions: 6
+aggregates:
+  card:
+    events: proto/cardlimits/v1/events.proto
+    state: state/card.proto
+database:
+  name: card_limits
+  pool: 4
+  classified_columns:
+    card.holder_name: personal
+retention_years: 5
+jobs:
+  - name: expire-cards
+    every: 5m
+resources:
+  size: s
+scaling:
+  min: 2
+  max: 4
+data_classes: [personal]

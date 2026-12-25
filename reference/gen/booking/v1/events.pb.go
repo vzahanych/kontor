@@ -26,7 +26,7 @@ const (
 )
 
 // CreditBooked is published when a payment was credited to the account of the
-// creditor.
+// receiver.
 type CreditBooked struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PaymentId     string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`

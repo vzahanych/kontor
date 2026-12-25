@@ -38,6 +38,19 @@ Seven principles decide what belongs in Kontor and what does not.
 
 Kontor consists of a manifest, a set of generators, a runtime library, system-wide checks and one command that runs them.
 
+### Framework and product
+
+A product is a system that is built with Kontor, such as the payment processing of a bank, and it is declared in a project of its own. The framework and the project are developed side by side, and the boundary between them decides where a file belongs.
+
+| Side | Content |
+| --- | --- |
+| Framework | The runtime library, the command with its generators and checks, the contract options, the charts of the components that every environment runs, and these documents |
+| Project | The project settings, the contracts, the services with their business logic, what the services need from the components, the tests that run in an environment, and the documents of the product |
+
+A project depends on the framework, and the framework depends on no project. The framework receives everything that it has to know about a product as input, so another project gives a different system from the same framework. The names of a product occur in the framework only as examples and in tests. A second project from another subject belongs to the tests of the generators, so an assumption about the first one makes a test fail.
+
+A different product is deployed to an environment of its own and never replaces the one that runs in an environment. A project can also lose a service, a topic or a database by mistake, and the records behind that name have to be kept for years. A deployment therefore never deletes what a project no longer declares, as the section "The command and the environments" of `01-first-framework-version.md` describes.
+
 ### The service manifest
 
 The manifest is one file per service that declares everything the generators and the checks need to know. It names the service's contracts, its data stores, its resource size, its scaling bounds and the data classes it may handle. The format is YAML with a declared version, and the command checks every manifest against a published JSON Schema and rejects unknown keys. The sketch below shows the kind of content.
@@ -93,7 +106,7 @@ The checks run over all manifests together and fail the build before deployment.
 - **Connection budget.** A PostgreSQL connection is a server process, so a database accepts a fixed number of them. The check computes the worst case over all services (replicas during a rollout × pool size, plus connections reserved for migrations and administration) and compares it with the limit.
 - **Pooling rules.** A pooler in transaction mode stands in front of every database by default. The data layer uses nothing that transaction pooling forbids: no session advisory locks, no `LISTEN`, no session-level `SET`.
 - **Resource and cost budget.** Resource requests are summed per environment, priced and compared with a declared budget.
-- **Contract compatibility.** A change to an RPC or event definition that breaks an existing consumer fails.
+- **Contract compatibility.** A change to an RPC or event definition that breaks an existing consumer or a stored event fails. `19-schema-registry.md` lists the allowed and the refused changes.
 - **Partition bound.** The replicas of a consumer share the partitions of the topics they read, so a replica beyond that number receives nothing. The check compares the scaling bound of every consuming service with the partitions that the publishing services declare.
 - **Migration rules.** A migration follows expand and contract, so that the old and the new version of a service can run against the same schema during a rollout.
 - **Generated files.** No generated file differs from its generator's output.
@@ -173,7 +186,7 @@ A standard for a protocol can prescribe a hash of its own, and Kontor then follo
 
 Every connection that a Kontor service opens or accepts uses TLS 1.3 with a hybrid key exchange. A hybrid combines a post-quantum algorithm with a classical one and stays secure as long as one of the two remains unbroken. It therefore protects traffic that is recorded today against a later quantum computer, and it still protects it if the post-quantum algorithm turns out to be weak. The group is SecP384r1MLKEM1024 on every connection. A component that cannot negotiate it needs a recorded exception with its reason, and without one the connection is refused.
 
-Two mechanisms enforce the rule. The runtime library enables only SecP384r1MLKEM1024 in the TLS configuration of every connection it sets up. In addition, every service is built with the `GODEBUG` setting `tlskex=pq`, which makes the Go TLS library refuse any key exchange that is not post-quantum or hybrid and any connection below TLS 1.3. The setting applies to the whole process, so it also covers a connection that is opened without the runtime library. A service whose recorded exception allows a classical key exchange is built without it.
+Two mechanisms enforce the rule. The runtime library enables only SecP384r1MLKEM1024 in the TLS configuration of every connection it sets up. In addition, every service is built with the `GODEBUG` setting `tlskex=pq`, which makes the Go TLS library refuse any key exchange that is not post-quantum or hybrid and any connection below TLS 1.3. The setting applies to every use of that library in the process, so it also covers a connection that is opened without the runtime library. It does not cover the connections to Kafka, whose client brings a TLS library of its own, and there the settings of the runtime library alone enforce the rule. A service whose recorded exception allows a classical key exchange is built without it.
 
 The rule sets the group of a connection and not its cipher suite. The Go TLS library has no setting for the cipher suites of TLS 1.3, and a Go server chooses AES-128-GCM, so a connection between two services uses `TLS_AES_128_GCM_SHA256`. The AES-256-GCM of the table applies where Kontor chooses the algorithm, which is stored data. The design of the package `identity` in `03-identity-package.md` lists the suite that each kind of connection negotiates.
 
@@ -181,7 +194,7 @@ The rule sets the group of a connection and not its cipher suite. The Go TLS lib
 
 Service certificates use ECDSA on P-384 today, and a second certificate hierarchy on ML-DSA is kept ready to replace them. The reason for not starting on ML-DSA is the BSI rule that a lattice signature is used only in combination with a classical one: neither the Go standard library nor Vault issues that combined certificate format yet, so a certificate with ML-DSA alone would not follow TR-02102. The ML-DSA hierarchy is built and tested alongside the first one, which makes the switch a configuration change. Certificates are short-lived and a service trusts more than one root at a time, so both hierarchies can run side by side while the switch is in progress.
 
-The exclusion of the 256-bit curves from certificates is enforced in the same way as the key exchange rule. Every service is built with the `GODEBUG` setting `tlsauth=no256ecc`, which makes the Go TLS library refuse authentication with a key on P-256 or Ed25519.
+The exclusion of the 256-bit curves from certificates is enforced in the same way as the key exchange rule. Every service is built with the `GODEBUG` setting `tlsauth=no256ecc`, which makes the Go TLS library refuse authentication with a key on P-256 or Ed25519. The connections to Kafka are outside of this setting as well, and their certificates come from the same PKI, which issues keys on P-384 alone.
 
 Signatures that Kontor does not issue stay classical for now, because no post-quantum option has been released for them. This concerns the tokens of persons from an OIDC provider and artefact signatures from cosign. Kontor verifies both against a configured list of algorithms, and artefact verification accepts more than one signature per artefact, so a post-quantum signature can be added when one is available.
 
@@ -199,7 +212,7 @@ Kontor also generates the cryptographic inventory that supervisors ask for. The 
 
 ### Implementation and operation
 
-The remaining rules concern implementations and operation, because that is where AI has demonstrably helped attackers so far: it finds flaws in cryptographic libraries and shortens the time between the publication of a flaw and its exploitation. All cryptographic code comes from the Go standard library, built at a version whose cryptographic module holds a FIPS 140-3 certificate that covers ML-KEM and ML-DSA. A security release of the Go toolchain or of a dependency reaches production through the generated pipeline within a number of hours that the project sets. Long-lived private keys, such as CA keys and the keys behind field encryption, stay in Vault, and a service holds only short-lived keys. An access token is bound to a key that its client holds, so a stolen token cannot be used without that key.
+The remaining rules concern implementations and operation, because that is where AI has demonstrably helped attackers so far: it finds flaws in cryptographic libraries and shortens the time between the publication of a flaw and its exploitation. All cryptographic code of a service except that of the connections to Kafka comes from the Go standard library, built at a version whose cryptographic module holds a FIPS 140-3 certificate that covers ML-KEM and ML-DSA. The connections to Kafka use the OpenSSL that Confluent's client contains, which is a recorded exception with its reason and its limits in the section "The client of Kafka" of `01-first-framework-version.md`. A security release of the Go toolchain or of a dependency reaches production through the generated pipeline within a number of hours that the project sets. Long-lived private keys, such as CA keys and the keys behind field encryption, stay in Vault, and a service holds only short-lived keys. An access token is bound to a key that its client holds, so a stolen token cannot be used without that key.
 
 ## Components
 
@@ -211,14 +224,14 @@ Every concern is covered by an established project, most of them maintained by s
 | Browser access | ConnectRPC or gRPC-Web |
 | Partner access | grpc-gateway for REST and OpenAPI |
 | Validation | protovalidate |
-| Events | Apache Kafka run by the Strimzi operator, franz-go, CloudEvents envelope, protobuf payloads, Apicurio Registry |
+| Events | Apache Kafka run by the Strimzi operator, Confluent's client confluent-kafka-go, CloudEvents envelope, protobuf payloads, Apicurio Registry |
 | Workflows | Temporal |
 | Data | PostgreSQL run by the CloudNativePG operator, pgx, sqlc, PgBouncer, Flyway |
 | Event store | One table for each aggregate in the PostgreSQL database of each service, divided by year and written by the runtime library |
 | Observability | OpenTelemetry with the OpenTelemetry Collector, `log/slog`, Prometheus, Jaeger, Loki |
 | Identity and authorisation | OIDC with the providers of the institution or with Keycloak, mTLS between services, OPA or OpenFGA |
 | Secrets and certificates | HashiCorp Vault, in production the Enterprise edition with a hardware security module, and cert-manager |
-| Cryptography | Go standard library in FIPS 140-3 mode, envelope encryption through Vault's transit engine |
+| Cryptography | Go standard library in FIPS 140-3 mode, OpenSSL in the client of Kafka alone, envelope encryption through Vault's transit engine |
 | Deployment | Kubernetes, Helm, Argo CD, Argo Rollouts |
 | Autoscaling | KEDA |
 | Infrastructure | Pulumi |
@@ -268,9 +281,9 @@ Rules are enforced as lints and checks wherever that is possible, and prose is u
 
 The banking domain parts live in optional modules that depend on the core, while the core never depends on them.
 
-- **Money.** Amounts are integers in minor units with a currency, never floating-point numbers.
+- **Money.** Amounts are integers in the smallest unit of a currency or of a token, never floating-point numbers.
 - **Ledger.** Postings are double-entry and append-only, and the postings of one transaction sum to zero inside one database transaction. How the module uses an events table is an open point of `07-write-model.md`.
-- **Message formats.** Codecs for ISO 20022, and later for other formats.
+- **Message formats.** Codecs for ISO 20022, and later for other formats. The document `reference/docs/payment-gateway.md` of the reference project describes the service that uses them towards the payment networks.
 - **Reference checks.** IBAN validation and business-day calendars.
 
 ## Relation to foomo

@@ -2,10 +2,7 @@ package audit
 
 import (
 	"context"
-	"crypto/elliptic"
 	"crypto/sha512"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,22 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kfake"
-	"github.com/twmb/franz-go/pkg/kgo"
-
 	"kontor/runtime"
 	"kontor/runtime/db"
 	"kontor/runtime/internal/broker"
+	"kontor/runtime/internal/broker/brokertest"
 )
-
-const seed = "localhost:9093"
 
 // verification is a broker with the audit topic and a verifier.
 type verification struct {
 	fixture
-	producer *kgo.Client
 	verifier *Verifier
-	cluster  *kfake.Cluster
+	broker   *brokertest.Broker
 	// events holds the hash of the event that every record names.
 	events []byte
 }
@@ -38,39 +30,18 @@ type verification struct {
 func verified(t *testing.T, test func(t *testing.T, v *verification)) {
 	t.Helper()
 	bubble(t, func(t *testing.T, f fixture) {
-		var network kfake.VirtualNetwork
-		cluster, err := kfake.NewCluster(
-			kfake.NumBrokers(1),
-			kfake.Ports(9093),
-			kfake.ListenFn(network.Listen),
-			kfake.SeedTopics(1, Topic(service), "short", "empty"),
-			kfake.TLS(&tls.Config{
-				GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-					return f.authority.Certificate(&x509.Certificate{DNSNames: []string{"localhost"}}, elliptic.P384()), nil
-				},
-				MinVersion:       tls.VersionTLS13,
-				CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
-				ClientAuth:       tls.RequireAndVerifyClientCert,
-				ClientCAs:        f.authority.Roots(),
-				Time:             func() time.Time { return f.issued },
-			}),
-		)
-		if err != nil {
-			t.Fatal(err)
+		simulated := brokertest.New()
+		for _, topic := range []string{Topic(service), "short", "empty"} {
+			simulated.CreateTopic(topic, 1)
 		}
-		defer cluster.Close()
-		producer, err := kgo.NewClient(kgo.SeedBrokers(seed), kgo.Dialer(broker.Dialer(f.identity, network.DialContext)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer producer.Close()
-		v := &verification{fixture: f, producer: producer, cluster: cluster, events: []byte{0x0a}}
-		v.verifier, err = openVerifier(t.Context(), f.identity, VerifierConfig{
-			Service: service, Aggregates: []string{"payment"}, EnvironmentFile: f.file,
+		v := &verification{fixture: f, broker: simulated, events: []byte{0x0a}}
+		var err error
+		v.verifier, err = openVerifier(t.Context(), simulated, VerifierConfig{
+			Service: service, Aggregates: []string{"payment"},
 			Hashes: func(_ context.Context, _ db.Tx, _ string, ids []string, _ []int64) ([][]byte, error) {
 				return slices.Repeat([][]byte{v.events}, len(ids)), nil
 			},
-		}, network.DialContext)
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +57,7 @@ func verified(t *testing.T, test func(t *testing.T, v *verification)) {
 		f.tables.add("bank-b", 41)
 		time.Sleep(roundWait)
 		stop()
-		v.publish(t, f.tables.published...)
+		v.publish(f.tables.published...)
 		time.Sleep(2 * publishLimit)
 		test(t, v)
 	})
@@ -94,13 +65,10 @@ func verified(t *testing.T, test func(t *testing.T, v *verification)) {
 
 // publish writes messages to the topic, each of them as its topic with its
 // key and its content.
-func (v *verification) publish(t *testing.T, messages ...string) {
-	t.Helper()
+func (v *verification) publish(messages ...string) {
 	for i := 0; i < len(messages); i += 2 {
 		topic, key, _ := strings.Cut(messages[i], " ")
-		if err := v.producer.ProduceSync(t.Context(), &kgo.Record{Topic: topic, Key: []byte(key), Value: []byte(messages[i+1])}).FirstErr(); err != nil {
-			t.Fatal(err)
-		}
+		v.broker.Publish(&broker.Record{Topic: topic, Key: []byte(key), Value: []byte(messages[i+1])})
 	}
 }
 
@@ -143,7 +111,7 @@ func TestVerify(t *testing.T) {
 	}{
 		"nothing": {func(*testing.T, *verification) {}, ""},
 		"repeated batches": {func(t *testing.T, v *verification) {
-			v.publish(t, v.tables.published[2:]...)
+			v.publish(v.tables.published[2:]...)
 		}, ""},
 		"a changed record": {func(_ *testing.T, v *verification) { v.tables.records["bank-a"][4].cause = "other" }, "2 records"},
 		"a deleted record": {func(_ *testing.T, v *verification) {
@@ -175,17 +143,17 @@ func TestVerify(t *testing.T) {
 			v.tables.batches["bank-a"] = append(v.tables.batches["bank-a"], []any{int64(4), uint64(60), int64(9), []byte{1}, time.Now().Add(-publishLimit / 2)})
 		}, ""},
 		"a text that is no batch": {func(t *testing.T, v *verification) {
-			v.publish(t, Topic(service)+" bank-a", "check")
+			v.publish(Topic(service)+" bank-a", "check")
 		}, "4 chain"},
 		"a batch of another tenant": {func(t *testing.T, v *verification) {
-			v.publish(t, Topic(service)+" bank-a", v.tables.published[7])
+			v.publish(Topic(service)+" bank-a", v.tables.published[7])
 		}, "4 chain"},
 		"a forged batch that continues the chain": {func(t *testing.T, v *verification) {
-			v.publish(t, forged(t, 4, link(v.tables.batches["bank-a"][2][3].([]byte)))...)
+			v.publish(forged(t, 4, link(v.tables.batches["bank-a"][2][3].([]byte)))...)
 		}, "4 batch, 4 records"},
-		"a forged batch with another link": {func(t *testing.T, v *verification) { v.publish(t, forged(t, 4, link(nil))...) }, "4 chain, 4 batch"},
-		"a forged batch at another place":  {func(t *testing.T, v *verification) { v.publish(t, forged(t, 9, link(nil))...) }, "9 chain, 9 batch"},
-		"a forged older batch":             {func(t *testing.T, v *verification) { v.publish(t, forged(t, 2, link(nil))...) }, "2 chain"},
+		"a forged batch with another link": {func(t *testing.T, v *verification) { v.publish(forged(t, 4, link(nil))...) }, "4 chain, 4 batch"},
+		"a forged batch at another place":  {func(t *testing.T, v *verification) { v.publish(forged(t, 9, link(nil))...) }, "9 chain, 9 batch"},
+		"a forged older batch":             {func(t *testing.T, v *verification) { v.publish(forged(t, 2, link(nil))...) }, "2 chain"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			verified(t, func(t *testing.T, v *verification) {
@@ -214,7 +182,7 @@ func TestVerifyShortenedTopic(t *testing.T) {
 	verified(t, func(t *testing.T, v *verification) {
 		v.verifier.topic = "short"
 		for i := 2; i < 6; i += 2 {
-			v.publish(t, "short bank-a", v.tables.published[i+1])
+			v.publish("short bank-a", v.tables.published[i+1])
 		}
 		if _, found := v.pass(t, "bank-a"); found != "2 chain" {
 			t.Errorf("the findings are %q", found)
@@ -231,7 +199,7 @@ func TestVerifyShortenedTopic(t *testing.T) {
 func TestVerifySteps(t *testing.T) {
 	verified(t, func(t *testing.T, v *verification) {
 		for range stepBatches {
-			v.publish(t, v.tables.published[6:8]...)
+			v.publish(v.tables.published[6:8]...)
 		}
 		v.tables.records["bank-a"][8].cause = "other"
 		if steps, found := v.pass(t, "bank-a"); steps != 2 || found != "3 records" {
@@ -261,7 +229,7 @@ func TestVerifyEmptyTopic(t *testing.T) {
 
 func TestVerifyWithoutBroker(t *testing.T) {
 	verified(t, func(t *testing.T, v *verification) {
-		v.cluster.Close()
+		v.broker.Stop()
 		begin := time.Now()
 		err := v.pool.Write(t.Context(), db.Tenant("bank-a"), func(ctx context.Context, tx db.Tx) error {
 			_, err := v.verifier.Verify(ctx, tx)

@@ -17,9 +17,14 @@ target() {
 # handshake.
 node_program kex
 
+poolers=()
+for name in $(kubectl get service -n kontor-platform -o name | sed -n 's|^service/\(.*-pgbouncer\)$|\1|p'); do
+  poolers+=("$(target "$name" postgres kontor-platform "$name" 5432)")
+done
+
 kontor_ca \
   | docker exec -i "$node" /tmp/kex -ca /dev/stdin -exceptions registry,collector,jaeger \
-    "$(target pgbouncer postgres kontor-platform incoming-payments-pgbouncer 5432)" \
+    "${poolers[@]}" \
     "$(target postgresql postgres kontor-platform postgresql-rw 5432)" \
     "$(target kafka tls kontor-platform kontor-kafka-bootstrap 9093)" \
     "$(target registry tls kontor-platform apicurio-registry 8443)" \

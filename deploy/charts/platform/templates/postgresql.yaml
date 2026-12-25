@@ -25,6 +25,12 @@ spec:
   imageName: {{ .Values.postgresql.image }}
   storage:
     size: {{ .Values.postgresql.storage }}
+  bootstrap:
+    initdb:
+      database: app
+      owner: app
+      secret:
+        name: postgresql-app-owner
   certificates:
     serverTLSSecret: postgresql-server-tls
     serverCASecret: postgresql-server-tls
@@ -62,9 +68,24 @@ spec:
       - keycloak keycloak-pgbouncer keycloak
       {{- end }}
 ---
-# CloudNativePG creates the database app with an owner of the same name and
-# a generated password at initialisation. Nothing uses them, so the role
-# loses the password and may not log in.
+# CloudNativePG always creates a database with an owner, and it sets the
+# password of the owner from a Secret at every start of the primary. Without
+# this Secret it would generate a password. PostgreSQL stores no password when
+# it receives an empty text, which the annotation passes on unchanged.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgresql-app-owner
+  labels:
+    cnpg.io/reload: ""
+  annotations:
+    cnpg.io/passwordPassthrough: enabled
+type: kubernetes.io/basic-auth
+stringData:
+  username: app
+  password: ""
+---
+# Nothing uses the owner, so it may not log in.
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:

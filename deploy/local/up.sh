@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Brings the local environment up from nothing.
+# Brings the local environment up from nothing: up.sh [project]. The project is
+# a folder with the file environments/local.yaml, by default reference/.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 charts=$(dirname "$here")/charts
 . "$here/env.sh"
+project=$(realpath "${1:-$here/../../reference}")
+services=$project/environments/local.yaml
+[ -f "$services" ] || { echo "$services is missing" >&2; exit 1; }
 
 # release <name> <namespace> <repository> <chart> <version> [helm arguments]
 release() {
@@ -71,7 +75,7 @@ release keda keda https://kedacore.github.io/charts keda "$keda_chart" --wait --
 
 # Vault starts with a self-signed certificate, because the PKI engine that
 # issues its certificate does not exist yet.
-helm upgrade --install vault-config "$charts/vault-config" --namespace vault --set bootstrap=true
+helm upgrade --install vault-config "$charts/vault-config" --namespace vault -f "$services" --set bootstrap=true
 kubectl wait certificate/vault-server -n vault --for=condition=Ready --timeout=2m
 release vault vault https://helm.releases.hashicorp.com vault "$vault_chart" -f "$here/values/vault.yaml"
 wait_for 600 vault_listening
@@ -96,23 +100,22 @@ root_ca=$(vault_exec vault read -field=certificate pki-root/cert/ca)
 self_signed=$(kubectl get secret vault-server-tls -n vault -o jsonpath='{.data.tls\.crt}' | base64 -d)
 issuer_trust "$root_ca
 $self_signed"
-helm upgrade vault-config "$charts/vault-config" --namespace vault --set bootstrap=false
+helm upgrade vault-config "$charts/vault-config" --namespace vault -f "$services" --set bootstrap=false
 wait_for 120 vault_certificate_revision 2
 kubectl delete pod vault-0 -n vault
 wait_for 300 vault_ready
 issuer_trust "$root_ca"
 
 kubectl create configmap kontor-ca -n kontor --from-literal=ca.crt="$root_ca"
-# The kontor.yaml of the reference project names this file.
-mkdir -p "$here/../../reference/environments"
-printf '%s\n' "$root_ca" >"$here/../../reference/environments/local.pem"
+# The kontor.yaml of the project names this file.
+printf '%s\n' "$root_ca" >"$project/environments/local.pem"
 
 # The administrator of Keycloak gets a password that exists only in the
 # cluster.
 head -c 24 /dev/urandom | base64 | tr -d '\n' | kubectl create secret generic keycloak-admin \
   -n kontor-platform --from-literal=username=admin --from-file=password=/dev/stdin
 
-helm upgrade --install platform "$charts/platform" --namespace kontor-platform -f "$here/values/platform.yaml"
+helm upgrade --install platform "$charts/platform" --namespace kontor-platform -f "$here/values/platform.yaml" -f "$services"
 kubectl wait cluster/postgresql -n kontor-platform --for=condition=Ready --timeout=10m
 kubectl wait databaserole,database --all -n kontor-platform --for=jsonpath='{.status.applied}'=true --timeout=5m
 kubectl wait kafka/kontor -n kontor-platform --for=condition=Ready --timeout=15m

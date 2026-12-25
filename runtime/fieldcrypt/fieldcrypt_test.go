@@ -585,6 +585,13 @@ func (v debtor) Classified() (Column, string) {
 }
 func (v *debtor) SetClassified(s string) { *v = debtor(s) }
 
+type creditor string
+
+func (v creditor) Classified() (Column, string) {
+	return Column{Table: "payment", Name: "creditor", Class: "personal"}, string(v)
+}
+func (v *creditor) SetClassified(s string) { *v = creditor(s) }
+
 const (
 	insert = "-- name: Insert :exec\ninsert into payment (id, amount, debtor) values ($1, $2, $3)"
 	query  = "-- name: Select :many\nselect id, amount, debtor from payment"
@@ -691,6 +698,12 @@ func TestColumns(t *testing.T) {
 	}
 	if err := run(0, read); err != nil {
 		t.Errorf("a transaction that records no event cannot read: %v", err)
+	}
+	err = run(0, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, query).Scan(new(string), new(amount), new(creditor))
+	})
+	if err == nil {
+		t.Error("the value of another column of the same data class was read")
 	}
 	for name, fn := range map[string]func(ctx context.Context, tx db.Tx) error{
 		"Exec": write,

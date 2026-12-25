@@ -1,0 +1,33 @@
+# What the services of the project need from the components of the local
+# environment. deploy/local/up.sh gives the file to the charts platform and
+# vault-config.
+tenants: [bank-a, bank-b]
+
+services:
+  - name: incoming-payments
+    dataClasses: [personal, financial]
+    opens: [gateway]
+  - name: gateway
+    dataClasses: [personal, financial]
+
+postgresql:
+  databases:
+    - name: incoming_payments
+      service: incoming-payments
+      pooler: incoming-payments-pgbouncer
+      migration: incoming-payments-migration
+
+kafka:
+  # An audit topic has one partition, which keeps the batches of a tenant in
+  # their order, and it has no time limit.
+  topics:
+    - name: incomingpayments.v1
+      partitions: 12
+    - name: kontor.audit.incoming-payments
+      partitions: 1
+      config:
+        retention.ms: -1
+  users:
+    - name: incoming-payments
+      writes: [incomingpayments.v1, kontor.audit.incoming-payments]
+      reads: [gateway.v1, screening.v1, booking.v1, kontor.audit.incoming-payments]

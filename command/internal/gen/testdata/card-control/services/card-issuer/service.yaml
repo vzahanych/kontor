@@ -1,0 +1,5 @@
+apiVersion: kontor/v1
+service: card-issuer
+contracts:
+  publishes: [proto/cardissuer/v1/events.proto]
+  calls: [cardlimits.v1.CardLimitsService.GetCard]

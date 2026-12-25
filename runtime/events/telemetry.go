@@ -31,7 +31,7 @@ func (c *Consumer) publish(meter metric.Meter) error {
 			totals[topic] = 0
 		}
 		for at, p := range c.partitions {
-			totals[at.topic] += p.waiting()
+			totals[at.Topic] += p.waiting()
 		}
 		for topic, total := range totals {
 			observer.ObserveInt64(waiting, total, topicOf(topic))

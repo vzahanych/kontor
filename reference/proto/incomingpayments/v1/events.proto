@@ -6,14 +6,15 @@ import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "kontor/v1/options.proto";
 import "payment/v1/payment.proto";
+import "transfer/v1/transfer.proto";
 
-// IncomingPaymentReceived carries the whole payment. The later events of a
+// IncomingPaymentReceived carries the whole transfer. The later events of a
 // payment name it by its payment_id alone.
 message IncomingPaymentReceived {
   option (kontor.v1.key) = "payment_id";
 
   string payment_id = 1 [(buf.validate.field).string.uuid = true];
-  payment.v1.Payment payment = 2 [(buf.validate.field).required = true];
+  transfer.v1.IncomingTransfer transfer = 2 [(buf.validate.field).required = true];
   google.protobuf.Timestamp received_at = 3 [(buf.validate.field).required = true];
 }
 

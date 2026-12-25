@@ -254,7 +254,7 @@ The package is tested in two ways, as the earlier packages are.
 
 The first group of tests needs no environment. It uses the stand-in for the pooler on the simulated clock of `testing/synctest`. The tests cover the scheduled times for two tenants, a run that another replica works on or has ended, a run in several parts, the waits after failures and the change to the next run, a panic, a refusal, a database that is missing before and after the call, a run that ended while its failure was stored, the stop, the removal of old rows, the refused configurations, the wait for the table and the telemetry.
 
-The second group runs in the local environment as the job `check-runtime-jobs` of the chart `check`, under the service account `incoming-payments`, with a program of the folder `deploy/jobs/`. The package is complete when the job shows eight things.
+The second group runs in the local environment as the job `check-runtime-jobs` of the chart `check`, under the service account `incoming-payments`, with a program of the folder `reference/check/jobs/`. The package is complete when the job shows eight things.
 
 1. Two replicas run a job of two seconds once for each interval and tenant. The runs have no gap when the replica that began is stopped.
 2. The runs of a job that takes longer than its interval do not overlap.

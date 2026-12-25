@@ -7,16 +7,12 @@ create table incoming_payment (
   settlement_date   date not null,
   overdue           boolean not null,
   status            text not null check (status in ('received', 'in_review', 'cleared', 'blocked', 'credited', 'credit_rejected', 'returned')),
-  rejection_reason  text check (rejection_reason in ('account_unknown', 'account_closed', 'account_blocked', 'currency_not_accepted')),
-  transaction_id    text not null,
-  end_to_end_id     bytea not null,
+  rejection_reason  text check (rejection_reason in ('account_unknown', 'account_closed', 'account_blocked', 'asset_not_accepted')),
+  network           text not null,
+  -- The units of the amount, which have another data class than the transfer.
   amount            bytea not null,
-  currency          text not null,
-  debtor_name       bytea not null,
-  debtor_account    bytea not null,
-  creditor_name     bytea not null,
-  creditor_account  bytea not null,
-  remittance_info   bytea not null,
+  -- The JSON form of transfer.v1.IncomingTransfer without the units of the amount.
+  transfer          bytea not null,
   primary key (tenant_id, id),
   check ((rejection_reason is not null) = (status in ('credit_rejected', 'returned')))
 );

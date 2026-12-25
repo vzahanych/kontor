@@ -1,7 +1,9 @@
 #!/bin/sh
 # Configures the secrets engines, the certificate hierarchy, the roles and the
 # policies. It expects a token of the service account vault-admin on standard
-# input and can be run again after a change.
+# input and can be run again after a change. The files poolers, year-keys and
+# identities beside it name what the services of the project need, one entry
+# on each line.
 set -eu
 dir=$(dirname "$0")
 
@@ -38,8 +40,9 @@ vault write pki/roles/platform-server \
   server_flag=true client_flag=false \
   key_type=ec key_bits=384 max_ttl=2160h >/dev/null
 
+poolers=$(sed 's/^/,/' "$dir/poolers" | tr -d '\n')
 vault write pki/roles/platform-client \
-  allowed_domains=streaming_replica,apicurio-registry,incoming-payments-pgbouncer,keycloak-pgbouncer,otel-collector,prometheus,otel-agent \
+  allowed_domains="streaming_replica,apicurio-registry,keycloak-pgbouncer,otel-collector,prometheus,otel-agent$poolers" \
   allow_bare_domains=true allow_subdomains=false allow_localhost=false allow_ip_sans=false \
   enforce_hostnames=false \
   server_flag=false client_flag=true \
@@ -54,16 +57,11 @@ vault write auth/kubernetes/role/cert-manager \
   token_ttl=10m >/dev/null
 
 # A year key encrypts the data keys of one service, data class, tenant and
-# calendar year. A key that exists is not changed. The tenants are the ones of
-# the settings that the chart check gives to its jobs.
+# calendar year. A key that exists is not changed.
 first=$(date -u +%Y)
-for service in incoming-payments gateway; do
-  for class in personal financial; do
-    for tenant in bank-a bank-b; do
-      for year in "$first" $((first + 1)) $((first + 2)) $((first + 3)); do
-        vault write "transit/keys/$service.$class.$tenant.$year" type=aes256-gcm96 >/dev/null
-      done
-    done
+for key in $(cat "$dir/year-keys"); do
+  for year in "$first" $((first + 1)) $((first + 2)) $((first + 3)); do
+    vault write "transit/keys/$key.$year" type=aes256-gcm96 >/dev/null
   done
 done
 
@@ -88,19 +86,8 @@ identity() {
     token_ttl=1h >/dev/null
 }
 
-# The service creates and opens data keys of its own data classes. It opens
-# the ones of gateway, whose classified events it consumes.
-identity incoming-payments \
-  "transit/datakey/plaintext/incoming-payments.personal.*" \
-  "transit/datakey/plaintext/incoming-payments.financial.*" \
-  "transit/decrypt/incoming-payments.personal.*" \
-  "transit/decrypt/incoming-payments.financial.*" \
-  "transit/decrypt/gateway.personal.*" \
-  "transit/decrypt/gateway.financial.*"
-identity incoming-payments-migration
-# The jobs of the chart check publish events as this service.
-identity gateway \
-  "transit/datakey/plaintext/gateway.personal.*" \
-  "transit/datakey/plaintext/gateway.financial.*" \
-  "transit/decrypt/gateway.personal.*" \
-  "transit/decrypt/gateway.financial.*"
+# The paths end with a star, which the shell must not expand.
+set -f
+while read -r name paths || [ -n "$name" ]; do
+  identity "$name" $paths
+done <"$dir/identities"

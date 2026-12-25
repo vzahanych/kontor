@@ -59,6 +59,10 @@ func (i *Identity) Persons() *tls.Config
 // probes, which demands no client certificate either.
 func (i *Identity) Probes() *tls.Config
 
+// Files returns the certificate with its issuer, its key, the roots and the
+// key exchange groups as texts.
+func (i *Identity) Files() (Files, error)
+
 // Peer returns the name in the certificate that the other side presented.
 func Peer(state tls.ConnectionState) (string, error)
 
@@ -88,6 +92,8 @@ An empty file name in `Config` stands for the place of that file in a pod. The g
 `Write` is the only method of the client for Vault. It adds the Vault token of the service to the request and logs in when the client holds no valid token, so a package that uses the client never handles a token. An error of `Write` is a `VaultError` when Vault answered, so the caller can tell a refused request from a Vault that cannot be reached.
 
 `Persons` exists for the package `admin`, whose listener serves the operators. A person has no certificate, so the listener learns from the token of a request who sends it, as `17-admin-package.md` describes.
+
+`Files` exists for the client of Kafka, which contains a TLS library of its own and cannot use a configuration of Go. It returns the certificate that is current at the call, and the files are texts in PEM format that exist in memory alone. The caller has to call it again for a renewed certificate, which the section "The client of Kafka" of `01-first-framework-version.md` takes into account.
 
 `Probes` exists for the package `telemetry`, which serves the listener of the health probes. The document `04-telemetry-package.md` gives the reason for it.
 
@@ -191,7 +197,7 @@ What can be withdrawn at once is the rights of a name and the issue of new certi
 
 ## The TLS configuration
 
-Every connection of a service uses a configuration that the package builds, so the rules of the Cryptography section are set in one place. The table shows the settings of three kinds of configuration. The fourth kind, `Persons`, has the settings of `Probes` without the exception for the kubelet.
+Every connection of a service except those to Kafka uses a configuration that the package builds, so the rules of the Cryptography section are set in one place. The connections to Kafka take the certificate, the roots and the groups from `Files`, and the package `runtime/internal/broker` sets the rules for them. The table shows the settings of three kinds of configuration. The fourth kind, `Persons`, has the settings of `Probes` without the exception for the kubelet.
 
 | Setting | Configuration of `Client` | Configuration of `Server` | Configuration of `Probes` |
 | --- | --- | --- | --- |
@@ -225,7 +231,7 @@ The package relies on three settings of the build. The first two are lines of `m
 | `//go:debug tlsauth=no256ecc` | The Go TLS library refuses a certificate with a key on P-256 or Ed25519 |
 | `GOFIPS140=v1.26.0` | The cryptography of the process comes from the validated module, and the process runs in FIPS mode |
 
-The two lines act on the whole process, so they also cover a connection that is opened without the package. The test built a program with all three settings and opened connections between two ends inside it.
+The first two settings act on every use of the Go TLS library in the process, so they also cover a connection that is opened without the package. None of the three acts on the connections to Kafka, whose client contains OpenSSL. The test built a program with all three settings and opened connections between two ends inside it.
 
 | Connection | Result |
 | --- | --- |
@@ -258,7 +264,7 @@ The package reports its state to the package `telemetry`, which publishes it. It
 - **The build settings.** The Go version, the version of the cryptographic module and the two TLS settings of the binary.
 - **The handshakes.** The number of completed handshakes for each combination of the name of the other side, the key exchange group, the cipher suite and the signature algorithm of the other side's certificate.
 
-The handshake counts are the observed values of the cryptographic inventory. The package takes them from every connection that uses one of its configurations, so no other package has to report them. It keeps one count for each combination and no record of a single handshake, so the memory of the counts does not grow with the number of connections. A client counts a handshake when it has verified the server, which in TLS 1.3 happens before the server verifies the client, so the count of a client includes a connection that the server refuses afterwards. A handshake on the listener of `Probes` is counted with an empty name and without a signature algorithm, because the kubelet presents no certificate.
+The handshake counts are the observed values of the cryptographic inventory. The package takes them from every connection that uses one of its configurations, so no other package has to report them. The connections to Kafka use none of them and are not counted. It keeps one count for each combination and no record of a single handshake, so the memory of the counts does not grow with the number of connections. A client counts a handshake when it has verified the server, which in TLS 1.3 happens before the server verifies the client, so the count of a client includes a connection that the server refuses afterwards. A handshake on the listener of `Probes` is counted with an empty name and without a signature algorithm, because the kubelet presents no certificate.
 
 The package writes its log lines through `log/slog`, which `telemetry` sets up. It logs each login, each issued certificate with its serial number and the end of its validity, and each failed attempt with its cause. It never logs a token or a key.
 
@@ -290,7 +296,7 @@ The package is tested in two ways, because its timing can be tested without Vaul
 
 The first group of tests needs no environment and uses the stand-in for Vault of the package `identity/identitytest`. That package holds the certificate hierarchy of a test, the stand-in and the files of a pod. It does not import `identity`, so the tests of the later packages use it as well. The group covers the time of a renewal, the waits after a failure, the new login after a refused request, the change of the certificate under an open listener, the listeners for persons and for the probes, and the refusals of the table in the section "Build settings". The command `go test ./...` in the folder `runtime/` runs this group, and `GOFIPS140=v1.26.0` in front of the command runs it in FIPS mode. The two TLS settings of the build are lines of the test file, so the tests have them in both cases. The tests of the timing run on the simulated clock of the package `testing/synctest`, so a renewal after twelve hours takes no time.
 
-The second group runs in the local environment as a job under the service account `incoming-payments`, because Vault accepts only the token of that account and is reachable only inside the cluster. The job is `check-runtime-identity` of the chart `check`. It runs the program of the folder `deploy/identity/`, which `check.sh` builds with the three build settings of a service. The package is complete when this job shows four things, and the job shows all four in the local environment.
+The second group runs in the local environment as a job under the service account `incoming-payments`, because Vault accepts only the token of that account and is reachable only inside the cluster. The job is `check-runtime-identity` of the chart `check`. It runs the program of the folder `reference/check/identity/`, which `check.sh` builds with the three build settings of a service. The package is complete when this job shows four things, and the job shows all four in the local environment.
 
 1. The process obtains a certificate from Vault with no credential but its service account token.
 2. The pooler and the broker complete the handshake with that certificate and the required group.
@@ -311,7 +317,7 @@ The following parts concern identity and belong elsewhere.
 
 ## Decisions
 
-Twelve decisions shape the package. The table states each choice, and the named section describes it.
+Thirteen decisions shape the package. The table states each choice, and the named section describes it.
 
 | Decision | Choice | Section |
 | --- | --- | --- |
@@ -319,6 +325,7 @@ Twelve decisions shape the package. The table states each choice, and the named 
 | Name of a server | The service name for a service, the DNS name for a component | Interface |
 | Settings | Read once at the start, from the file `environment.json` of the environment | Settings |
 | Vault token | A new login when a token is needed, and no renewal | The login to Vault |
+| Client of Kafka | Gets the certificate and its key as texts in memory | Interface |
 | Private key | A new key for every certificate, held in memory only | The service certificate |
 | Time of the renewal | Half of the validity, plus a random time of up to a tenth | Renewal |
 | Revocation | None, bounded by a validity of 24 hours | Revocation |

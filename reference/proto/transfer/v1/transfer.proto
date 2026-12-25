@@ -1,0 +1,221 @@
+syntax = "proto3";
+
+package transfer.v1;
+
+import "buf/validate/validate.proto";
+import "kontor/v1/options.proto";
+
+// IncomingTransfer is a movement of money or of a token to a customer of the
+// bank, in the same form for every network. A field that the network did not
+// state is missing and never filled with a guess.
+message IncomingTransfer {
+  option (buf.validate.message).cel = {
+    id: "incoming_transfer.receiver_account"
+    message: "the receiver has no account"
+    expression: "has(this.receiver.account)"
+  };
+
+  // The network that delivered the transfer, such as sepa_sct, t2, swift,
+  // eip155:1 or canton:mainnet.
+  string network = 1 [(buf.validate.field).string.pattern = "^[a-z][-_a-z0-9]{1,31}(:[-_a-zA-Z0-9]{1,32})?$"];
+  // The identifier of the transfer in its network. The transaction of a ledger
+  // can hold several transfers, so it includes the position there. It is
+  // classified, because a public ledger shows accounts and amounts under it.
+  string network_reference = 2 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 300
+    }
+  ];
+  Amount amount = 3 [(buf.validate.field).required = true];
+  // The date on which the transfer became final, as YYYY-MM-DD.
+  string settlement_date = 4 [(buf.validate.field).string.pattern = "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"];
+  Party sender = 5;
+  Party receiver = 6 [(buf.validate.field).required = true];
+  // The person on whose behalf the sender pays.
+  Party ultimate_sender = 7;
+  // The person for whom the receiver takes the money.
+  Party ultimate_receiver = 8;
+  // The bank or the provider of crypto services that sent the transfer.
+  Institution sender_institution = 9;
+  Institution receiver_institution = 10;
+  // The reference that the sender gave the transfer. The receiver gets it
+  // unchanged.
+  optional string end_to_end_id = 11 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 35
+    }
+  ];
+  // The structured reference of the receiver, for example from an invoice.
+  optional string receiver_reference = 12 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 35
+    }
+  ];
+  // The text for the receiver.
+  optional string remittance_info = 13 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 500
+    }
+  ];
+}
+
+// Amount is units divided by ten to the power of decimals, and above zero.
+message Amount {
+  // An integer, written as decimal digits. It can exceed 64 bits.
+  string units = 1 [
+    (kontor.v1.data_class) = DATA_CLASS_FINANCIAL,
+    (buf.validate.field).string.pattern = "^[1-9][0-9]{0,77}$"
+  ];
+  uint32 decimals = 2 [(buf.validate.field).uint32.lte = 38];
+  oneof asset {
+    option (buf.validate.oneof).required = true;
+
+    // The code of ISO 4217.
+    string currency = 3 [(buf.validate.field).string.pattern = "^[A-Z]{3}$"];
+    // The identifier of a token within its network. A stablecoin is a token and
+    // never the currency that it follows.
+    string token = 4 [(buf.validate.field).string = {
+      min_len: 1
+      max_len: 500
+    }];
+  }
+}
+
+message Party {
+  // Missing when a ledger names an address alone, and when SWIFT identifies
+  // the party by its BIC.
+  optional string name = 1 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 140
+    }
+  ];
+  Account account = 2;
+  Address address = 3;
+  optional string bic = 4 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.pattern = "^[A-Z0-9]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$"
+  ];
+  // The identifier of ISO 17442.
+  optional string lei = 5 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.pattern = "^[A-Z0-9]{18}[0-9]{2}$"
+  ];
+  repeated PartyIdentifier identifiers = 6 [(buf.validate.field).repeated.max_items = 10];
+}
+
+// PartyIdentifier is any other identifier of a person or an organisation, such
+// as the number of a passport or a tax number.
+message PartyIdentifier {
+  string value = 1 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 35
+    }
+  ];
+  // The kind of the identifier as the network names it, such as CCPT for a
+  // passport or TXID for a tax number.
+  optional string scheme = 2 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 35
+    }
+  ];
+  optional string issuer = 3 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 35
+    }
+  ];
+}
+
+message Account {
+  oneof identifier {
+    option (buf.validate.oneof).required = true;
+
+    string iban = 1 [
+      (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+      (buf.validate.field).string.pattern = "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$"
+    ];
+    // The account number of a country without IBANs.
+    string number = 2 [
+      (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+      (buf.validate.field).string = {
+        min_len: 1
+        max_len: 34
+      }
+    ];
+    // The address on a ledger, or the party of Canton.
+    string ledger_address = 3 [
+      (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+      (buf.validate.field).string = {
+        min_len: 1
+        max_len: 255
+      }
+    ];
+  }
+}
+
+message Institution {
+  option (buf.validate.message).cel = {
+    id: "institution.identified"
+    message: "the institution has no identifier and no name"
+    expression: "has(this.bic) || has(this.lei) || has(this.clearing_code) || has(this.name)"
+  };
+
+  optional string bic = 1 [(buf.validate.field).string.pattern = "^[A-Z0-9]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$"];
+  // The identifier of ISO 17442.
+  optional string lei = 2 [(buf.validate.field).string.pattern = "^[A-Z0-9]{18}[0-9]{2}$"];
+  // The code of the bank in a national clearing, behind the code of the
+  // clearing system, such as USABA021000021.
+  optional string clearing_code = 3 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 40
+  }];
+  optional string name = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 140
+  }];
+}
+
+message Address {
+  // The code of ISO 3166.
+  optional string country = 1 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.pattern = "^[A-Z]{2}$"
+  ];
+  optional string town = 2 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.max_len = 140
+  ];
+  optional string post_code = 3 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.max_len = 16
+  ];
+  optional string street = 4 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.max_len = 140
+  ];
+  optional string building_number = 5 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.max_len = 16
+  ];
+  // The lines that the network did not separate and the parts that have no
+  // field here, such as the region, each on a line of its own.
+  optional string unstructured = 6 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.max_len = 1000
+  ];
+}

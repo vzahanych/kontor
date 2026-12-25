@@ -1,7 +1,10 @@
 package identity
 
 import (
+	"bytes"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"slices"
 )
@@ -57,6 +60,37 @@ func (i *Identity) Server() *tls.Config {
 			return nil
 		},
 	}
+}
+
+// Files holds the identity as PEM texts, for a library that does not use the
+// TLS of Go. The certificate is the one in use at the time of the call.
+type Files struct {
+	Certificate string
+	Key         string
+	Roots       string
+	Groups      []tls.CurveID
+}
+
+// Files returns the certificate with its issuer, its key, the roots and the
+// key exchange groups.
+func (i *Identity) Files() (Files, error) {
+	certificate := i.certificate.Load()
+	var chain bytes.Buffer
+	for _, der := range certificate.Certificate {
+		if err := pem.Encode(&chain, &pem.Block{Type: "CERTIFICATE", Bytes: der}); err != nil {
+			return Files{}, err
+		}
+	}
+	key, err := x509.MarshalPKCS8PrivateKey(certificate.PrivateKey)
+	if err != nil {
+		return Files{}, err
+	}
+	return Files{
+		Certificate: chain.String(),
+		Key:         string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})),
+		Roots:       string(i.anchors),
+		Groups:      slices.Clone(i.groups),
+	}, nil
 }
 
 // Persons returns the TLS configuration of a listener for persons. A person

@@ -1,17 +1,17 @@
 # Kontor
 
-Kontor is a framework for building and operating banking-grade services in Go. This repository holds its design documents, the deployment of the components of an environment, the thirteen packages of the runtime library, the command `kontor` with the six generators of step 3 and the two subcommands of an operator, and the declarations of the reference service.
+Kontor is a framework for building and operating banking-grade services in Go. This repository holds its design documents, the deployment of the components of an environment, the thirteen packages of the runtime library, the command `kontor` with the six generators of step 3 and the two subcommands of an operator, and the declarations of the reference service. `runtime/`, `command/`, `proto/`, `deploy/` and `docs/` are the framework, and `reference/` is a sample product that is built with it. The framework never depends on `reference/`, except in the tests of the command and as the default project of `deploy/local/up.sh`, as the section "Framework and product" of the founding description describes.
 
 ## Layout
 
 | Path | Content |
 | --- | --- |
 | `docs/` | The design documents, which are the source of truth for what Kontor is and how it is built. `docs/00-goals-and-architecture.md` is the founding description. |
-| `runtime/` | The runtime library, one Go module with a folder per package. `go test -tags synctests ./...` in this folder runs its tests, for which `docs/10-events-package.md` explains the tag, and `GOFIPS140=v1.26.0` in front of the command runs them in FIPS mode. |
-| `deploy/` | The charts, scripts and test programs of the local environment, which `deploy/README.md` describes. |
+| `runtime/` | The runtime library, one Go module with a folder per package. `go test ./...` in this folder runs its tests, and `GOFIPS140=v1.26.0` in front of the command runs them in FIPS mode. The client of Kafka is a C library, so a build needs a C compiler, as the section "The client of Kafka" of `docs/01-first-framework-version.md` describes. |
+| `deploy/` | The charts and scripts of the local environment and the test of its key exchange, which `deploy/README.md` describes. |
 | `proto/` | The Protocol Buffers options that Kontor defines for contracts. |
 | `command/` | The command `kontor`, one Go module, with the JSON Schema of the service manifest. `go test ./...` in this folder runs its tests. |
-| `reference/` | The Kontor project of the reference service `incoming-payments`, with the contracts of the three services whose events it consumes and the project settings of the local environment. `go run ../command/kontor gen` in this folder writes its generated files, which are never edited, and creates the business functions that are missing in `services/*/internal/logic/`, which belong to the developer. |
+| `reference/` | The Kontor project of the reference service `incoming-payments`, with the contracts of the three services whose events it consumes, the project settings of the local environment, what its services need from the components in `environments/local.yaml`, the documents of the product in `docs/`, and the tests that run in the local environment in `check/`, which its `README.md` describes. `go run ../command/kontor gen` in this folder writes its generated files, which are never edited, and creates the business functions that are missing in `services/*/internal/logic/`, which belong to the developer. |
 | `buf.yaml` | The buf workspace of all Protocol Buffers files. `buf lint` in the repository root checks them. |
 | `go.work` | The Go workspace of the modules in `runtime/`, `command/`, `reference/` and `deploy/`, which lets gopls read them from the repository root. |
 | `.claude/skills/` | The project's agent skills in the Agent Skills format. `.agents/skills/` is a link to the same folder. |

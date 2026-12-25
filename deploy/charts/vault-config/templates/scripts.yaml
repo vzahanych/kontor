@@ -1,3 +1,23 @@
+{{- $poolers := list }}
+{{- $keys := list }}
+{{- $identities := list }}
+{{- range .Values.postgresql.databases }}
+{{- $poolers = append $poolers .pooler }}
+{{- $identities = append $identities .migration }}
+{{- end }}
+{{- range $service := .Values.services }}
+{{- $identity := list $service.name }}
+{{- range $class := $service.dataClasses }}
+{{- range $tenant := $.Values.tenants }}
+{{- $keys = append $keys (printf "%s.%s.%s" $service.name $class $tenant) }}
+{{- end }}
+{{- $identity = append $identity (printf "transit/datakey/plaintext/%s.%s.*" $service.name $class) }}
+{{- range $owner := prepend ($service.opens | default list) $service.name }}
+{{- $identity = append $identity (printf "transit/decrypt/%s.%s.*" $owner $class) }}
+{{- end }}
+{{- end }}
+{{- $identities = append $identities (join " " $identity) }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -5,3 +25,7 @@ metadata:
   namespace: vault
 data:
 {{ (.Files.Glob "files/*").AsConfig | indent 2 }}
+  # The lists of the project that configure.sh reads.
+  poolers: {{ join "\n" $poolers | quote }}
+  year-keys: {{ join "\n" $keys | quote }}
+  identities: {{ join "\n" $identities | quote }}

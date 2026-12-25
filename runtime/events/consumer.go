@@ -1,22 +1,17 @@
 package events
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
-	"math/rand/v2"
-	"net"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kerr"
-	"github.com/twmb/franz-go/pkg/kgo"
-	"github.com/twmb/franz-go/pkg/kmsg"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
@@ -32,16 +27,7 @@ import (
 const (
 	scope = "kontor/runtime/events"
 
-	confirmInterval = time.Second
-	confirmLimit    = 5 * time.Second
-	// The broker gives a partition to another replica after this time even
-	// when this one has not finished its event, whose transaction ends
-	// within 35 seconds.
-	moveLimit = time.Minute
-	readWait  = time.Second
-
-	connectionAge       = time.Hour
-	connectionAgeSpread = 6 * time.Minute
+	readWait = time.Second
 )
 
 // Handler is the business function of one type of event.
@@ -82,14 +68,15 @@ type Config struct {
 type Consumer struct {
 	pool     *db.Pool
 	inbox    *inbox.Inbox
+	client   broker.Client
+	service  string
+	topics   []string
 	handlers map[string]map[string]Handler
 	entryAge time.Duration
-	options  []kgo.Opt
 
-	// mu guards the map. Only the goroutine of Run and the callbacks of the
-	// client change it, and the client never runs them at the same time.
+	// mu guards the map.
 	mu         sync.Mutex
-	partitions map[place]*partition
+	partitions map[broker.Place]*partition
 
 	tracer   trace.Tracer
 	handled  metric.Int64Counter
@@ -103,19 +90,25 @@ type Consumer struct {
 // has answered a read of the inbox. It repeats a failed attempt until ctx
 // ends.
 func Open(ctx context.Context, id *identity.Identity, pool *db.Pool, in *inbox.Inbox, cfg Config) (*Consumer, error) {
-	return open(ctx, id, pool, in, cfg, new(net.Dialer).DialContext)
+	client, err := broker.Connect(id, cfg.EnvironmentFile)
+	if err != nil {
+		return nil, err
+	}
+	return open(ctx, client, pool, in, cfg)
 }
 
-func open(ctx context.Context, id *identity.Identity, pool *db.Pool, in *inbox.Inbox, cfg Config, connect broker.DialFunc) (*Consumer, error) {
+func open(ctx context.Context, client broker.Client, pool *db.Pool, in *inbox.Inbox, cfg Config) (*Consumer, error) {
 	if cfg.Service == "" || cfg.EntryAge <= 0 || len(cfg.Topics) == 0 {
 		return nil, errors.New("events: the configuration names no service, no age of an entry or no topic")
 	}
 	c := &Consumer{
 		pool:       pool,
 		inbox:      in,
+		client:     client,
+		service:    cfg.Service,
 		handlers:   map[string]map[string]Handler{},
 		entryAge:   cfg.EntryAge,
-		partitions: map[place]*partition{},
+		partitions: map[broker.Place]*partition{},
 		tracer:     otel.Tracer(scope),
 	}
 	for topic, handlers := range cfg.Topics {
@@ -130,22 +123,11 @@ func open(ctx context.Context, id *identity.Identity, pool *db.Pool, in *inbox.I
 			c.handlers[topic][handler.name] = handler
 		}
 	}
-	seed, err := broker.Address(cfg.EnvironmentFile)
-	if err != nil {
-		return nil, err
-	}
-	topics := slices.Sorted(maps.Keys(c.handlers))
-	connection := []kgo.Opt{kgo.SeedBrokers(seed), kgo.Dialer(aging(broker.Dialer(id, connect))), kgo.DisableClientMetrics()}
-
-	// The client of the check is no member of the group, so the process
-	// receives no partition before it runs.
-	checker, err := kgo.NewClient(connection...)
-	if err != nil {
-		return nil, fmt.Errorf("events: %w", err)
-	}
-	defer checker.Close()
-	err = attempt.Await(ctx, "consumer", func(ctx context.Context) error {
-		if err := broker.Describe(ctx, checker, topics); err != nil {
+	c.topics = slices.Sorted(maps.Keys(c.handlers))
+	// Describe joins no group, so the process receives no partition before
+	// it runs.
+	err := attempt.Await(ctx, "consumer", func(ctx context.Context) error {
+		if err := client.Describe(ctx, c.topics); err != nil {
 			return err
 		}
 		_, err := c.released(ctx)
@@ -154,115 +136,78 @@ func open(ctx context.Context, id *identity.Identity, pool *db.Pool, in *inbox.I
 	if err != nil {
 		return nil, err
 	}
-
-	c.options = append(connection,
-		kgo.ConsumerGroup(cfg.Service),
-		kgo.ConsumeTopics(topics...),
-		// A service that reads a topic for the first time handles every
-		// event that the broker still has.
-		kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()),
-		// The broker has removed the next event before it was handled. The
-		// client would go on with a later one.
-		kgo.ConsumeResetOffset(kgo.NoResetOffset()),
-		kgo.Balancers(kgo.CooperativeStickyBalancer()),
-		kgo.RebalanceTimeout(moveLimit),
-		kgo.BlockRebalanceOnPoll(),
-		kgo.OnPartitionsRevoked(c.revoked),
-		kgo.OnPartitionsLost(c.lost),
-		kgo.AutoCommitMarks(),
-		kgo.AutoCommitInterval(confirmInterval),
-		kgo.AutoCommitCallback(unconfirmed),
-	)
 	if err := c.publish(otel.Meter(scope)); err != nil {
 		return nil, err
 	}
-	slog.InfoContext(ctx, "connected to the broker", "broker", seed, "topics", topics)
+	slog.InfoContext(ctx, "connected to the broker", "broker", client.Address(), "topics", c.topics)
 	return c, nil
-}
-
-// aging returns a function that opens a connection which ends at its first
-// request after its age. A connection that stays open is not authenticated
-// again, and the client sends a request again whose connection has ended.
-func aging(dial broker.DialFunc) broker.DialFunc {
-	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		conn, err := dial(ctx, network, address)
-		if err != nil {
-			return nil, err
-		}
-		return &agingConn{conn, time.Now().Add(connectionAge + rand.N(connectionAgeSpread))}, nil
-	}
-}
-
-type agingConn struct {
-	net.Conn
-	expires time.Time
-}
-
-func (c *agingConn) Write(data []byte) (int, error) {
-	if !time.Now().Before(c.expires) {
-		c.Close()
-		return 0, net.ErrClosed
-	}
-	return c.Conn.Write(data)
 }
 
 // Run handles the events of the topics until ctx ends. It returns when the
 // events in hand are finished and confirmed to the broker.
 func (c *Consumer) Run(ctx context.Context) error {
 	defer c.observed.Unregister()
-	client, err := kgo.NewClient(c.options...)
-	if err != nil {
-		return fmt.Errorf("events: %w", err)
-	}
-
+	ctx, cancel := context.WithCancel(ctx)
 	var tasks sync.WaitGroup
 	tasks.Go(func() { c.release(ctx) })
 	tasks.Go(func() { c.prune(ctx) })
-	for c.poll(ctx, client) {
+	defer tasks.Wait()
+	defer cancel()
+	for ctx.Err() == nil {
+		if err := c.serve(ctx); err != nil {
+			return err
+		}
 	}
-	// The last poll keeps the client from giving a partition away, so no
-	// callback runs until the client is closed.
-	c.stop(client, c.assigned())
-	c.confirm(context.WithoutCancel(ctx), client)
-	client.CloseAllowingRebalance()
-	tasks.Wait()
 	return nil
 }
 
-// poll hands the records that the client has read to their partitions. It
-// returns false when ctx has ended.
-func (c *Consumer) poll(ctx context.Context, client *kgo.Client) bool {
-	fetches := client.PollFetches(ctx)
-	if ctx.Err() != nil {
-		return false
+// serve handles events as one member of the group, until ctx ends or the
+// member has to be replaced.
+func (c *Consumer) serve(ctx context.Context) error {
+	var member broker.Consumer
+	member, err := c.client.Consumer(c.service, c.topics, func(places []broker.Place) { c.stop(member, places) })
+	if err != nil {
+		return err
 	}
-	fetches.EachPartition(func(read kgo.FetchTopicPartition) {
-		if len(read.Records) > 0 {
-			c.partition(ctx, client, place{read.Topic, read.Partition}).add(read.Records, read.HighWatermark)
+	defer member.Close()
+	for expires := broker.Expiry(); ctx.Err() == nil && time.Now().Before(expires); {
+		if err := c.poll(ctx, member); errors.Is(err, broker.ErrEnded) {
+			break
 		}
-	})
-	failed := false
-	fetches.EachError(func(topic string, number int32, err error) {
-		failed = true
-		c.failures.Add(ctx, 1, failure(topic, "read"))
-		slog.ErrorContext(ctx, "read of a partition failed", "topic", topic, "partition", number, "error", observe.Cause(err))
-	})
-	client.AllowRebalance()
-	if failed {
+	}
+	c.stop(member, c.assigned())
+	return nil
+}
+
+// poll hands the next record of the client to its partition.
+func (c *Consumer) poll(ctx context.Context, member broker.Consumer) error {
+	record, end, err := member.Poll()
+	if record != nil {
+		c.partition(ctx, member, broker.Place{Topic: record.Topic, Number: record.Partition}).add(record, end)
+	}
+	if removed, ok := errors.AsType[*broker.Removed](err); ok {
+		for _, at := range removed.Places {
+			c.failures.Add(ctx, 1, failure(at.Topic, "read"))
+			slog.ErrorContext(ctx, "next event of a partition was removed", "topic", at.Topic, "partition", at.Number)
+		}
+	} else if err != nil {
+		// The error belongs to no single topic.
+		c.failures.Add(ctx, 1, metric.WithAttributes(attribute.String("cause", "read")))
+		slog.ErrorContext(ctx, "read of the topics failed", "error", observe.Cause(err))
 		attempt.Pause(ctx, readWait)
 	}
-	return true
+	return err
 }
 
 // partition returns the partition at a place and starts it at its first
-// records.
-func (c *Consumer) partition(ctx context.Context, client *kgo.Client, at place) *partition {
+// record.
+func (c *Consumer) partition(ctx context.Context, member broker.Consumer, at broker.Place) *partition {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p, ok := c.partitions[at]
 	if !ok {
 		ctx, cancel := context.WithCancel(ctx)
-		p = &partition{place: at, client: client, cancel: cancel, done: make(chan struct{}), arrived: make(chan struct{}, 1)}
+		p = &partition{Place: at, client: member, cancel: cancel, done: make(chan struct{}), arrived: make(chan struct{}, 1)}
 		c.partitions[at] = p
 		go func() {
 			defer close(p.done)
@@ -272,19 +217,20 @@ func (c *Consumer) partition(ctx context.Context, client *kgo.Client, at place) 
 	return p
 }
 
-func (c *Consumer) assigned() []place {
+func (c *Consumer) assigned() []broker.Place {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Collect(maps.Keys(c.partitions))
 }
 
-// stop ends the work on the partitions and returns when their events in
-// hand are finished.
-func (c *Consumer) stop(client *kgo.Client, places []place) {
+// stop ends the work of a member on the partitions and returns when their
+// events in hand are finished. A member that leaves slowly calls it when the
+// next one has begun.
+func (c *Consumer) stop(member broker.Consumer, places []broker.Place) {
 	var stopped []*partition
 	c.mu.Lock()
 	for _, at := range places {
-		if p, ok := c.partitions[at]; ok {
+		if p, ok := c.partitions[at]; ok && p.client == member {
 			p.cancel()
 			stopped = append(stopped, p)
 			delete(c.partitions, at)
@@ -294,50 +240,6 @@ func (c *Consumer) stop(client *kgo.Client, places []place) {
 	for _, p := range stopped {
 		<-p.done
 		// The client keeps the pause of a partition that it gives away.
-		client.ResumeFetchPartitions(map[string][]int32{p.topic: {p.number}})
-	}
-}
-
-// revoked runs before another replica receives the partitions, so the
-// events that this one has finished are confirmed for it.
-func (c *Consumer) revoked(ctx context.Context, client *kgo.Client, partitions map[string][]int32) {
-	c.stop(client, placesOf(partitions))
-	c.confirm(ctx, client)
-}
-
-// lost runs when the group has removed this replica. The broker accepts no
-// confirmation from it any more.
-func (c *Consumer) lost(_ context.Context, client *kgo.Client, partitions map[string][]int32) {
-	c.stop(client, placesOf(partitions))
-}
-
-func placesOf(partitions map[string][]int32) []place {
-	var places []place
-	for topic, numbers := range partitions {
-		for _, number := range numbers {
-			places = append(places, place{topic, number})
-		}
-	}
-	return places
-}
-
-func (c *Consumer) confirm(ctx context.Context, client *kgo.Client) {
-	ctx, cancel := context.WithTimeout(ctx, confirmLimit)
-	defer cancel()
-	if err := client.CommitMarkedOffsets(ctx); err != nil {
-		slog.WarnContext(ctx, "confirmation to the broker failed", "error", observe.Cause(err))
-	}
-}
-
-func unconfirmed(_ *kgo.Client, _ *kmsg.OffsetCommitRequest, response *kmsg.OffsetCommitResponse, err error) {
-	if response != nil {
-		for _, topic := range response.Topics {
-			for _, partition := range topic.Partitions {
-				err = cmp.Or(err, kerr.ErrorForCode(partition.ErrorCode))
-			}
-		}
-	}
-	if err != nil {
-		slog.Warn("confirmation to the broker failed", "error", observe.Cause(err))
+		member.Resume(p.Place)
 	}
 }

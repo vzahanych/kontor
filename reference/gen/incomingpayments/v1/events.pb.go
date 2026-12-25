@@ -12,7 +12,8 @@ import (
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	_ "kontor/runtime/contract"
-	v1 "reference/gen/payment/v1"
+	v11 "reference/gen/payment/v1"
+	v1 "reference/gen/transfer/v1"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -25,12 +26,12 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// IncomingPaymentReceived carries the whole payment. The later events of a
+// IncomingPaymentReceived carries the whole transfer. The later events of a
 // payment name it by its payment_id alone.
 type IncomingPaymentReceived struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PaymentId     string                 `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
-	Payment       *v1.Payment            `protobuf:"bytes,2,opt,name=payment,proto3" json:"payment,omitempty"`
+	Transfer      *v1.IncomingTransfer   `protobuf:"bytes,2,opt,name=transfer,proto3" json:"transfer,omitempty"`
 	ReceivedAt    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=received_at,json=receivedAt,proto3" json:"received_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -73,9 +74,9 @@ func (x *IncomingPaymentReceived) GetPaymentId() string {
 	return ""
 }
 
-func (x *IncomingPaymentReceived) GetPayment() *v1.Payment {
+func (x *IncomingPaymentReceived) GetTransfer() *v1.IncomingTransfer {
 	if x != nil {
-		return x.Payment
+		return x.Transfer
 	}
 	return nil
 }
@@ -331,10 +332,10 @@ func (x *IncomingPaymentCredited) GetCreditedAt() *timestamppb.Timestamp {
 
 // IncomingPaymentCreditRejected asks for the return of the payment.
 type IncomingPaymentCreditRejected struct {
-	state         protoimpl.MessageState   `protogen:"open.v1"`
-	PaymentId     string                   `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
-	Reason        v1.CreditRejectionReason `protobuf:"varint,2,opt,name=reason,proto3,enum=payment.v1.CreditRejectionReason" json:"reason,omitempty"`
-	RejectedAt    *timestamppb.Timestamp   `protobuf:"bytes,3,opt,name=rejected_at,json=rejectedAt,proto3" json:"rejected_at,omitempty"`
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	PaymentId     string                    `protobuf:"bytes,1,opt,name=payment_id,json=paymentId,proto3" json:"payment_id,omitempty"`
+	Reason        v11.CreditRejectionReason `protobuf:"varint,2,opt,name=reason,proto3,enum=payment.v1.CreditRejectionReason" json:"reason,omitempty"`
+	RejectedAt    *timestamppb.Timestamp    `protobuf:"bytes,3,opt,name=rejected_at,json=rejectedAt,proto3" json:"rejected_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -376,11 +377,11 @@ func (x *IncomingPaymentCreditRejected) GetPaymentId() string {
 	return ""
 }
 
-func (x *IncomingPaymentCreditRejected) GetReason() v1.CreditRejectionReason {
+func (x *IncomingPaymentCreditRejected) GetReason() v11.CreditRejectionReason {
 	if x != nil {
 		return x.Reason
 	}
-	return v1.CreditRejectionReason(0)
+	return v11.CreditRejectionReason(0)
 }
 
 func (x *IncomingPaymentCreditRejected) GetRejectedAt() *timestamppb.Timestamp {
@@ -517,11 +518,11 @@ var File_incomingpayments_v1_events_proto protoreflect.FileDescriptor
 
 const file_incomingpayments_v1_events_proto_rawDesc = "" +
 	"\n" +
-	" incomingpayments/v1/events.proto\x12\x13incomingpayments.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17kontor/v1/options.proto\x1a\x18payment/v1/payment.proto\"\xce\x01\n" +
+	" incomingpayments/v1/events.proto\x12\x13incomingpayments.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17kontor/v1/options.proto\x1a\x18payment/v1/payment.proto\x1a\x1atransfer/v1/transfer.proto\"\xda\x01\n" +
 	"\x17IncomingPaymentReceived\x12'\n" +
 	"\n" +
-	"payment_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tpaymentId\x125\n" +
-	"\apayment\x18\x02 \x01(\v2\x13.payment.v1.PaymentB\x06\xbaH\x03\xc8\x01\x01R\apayment\x12C\n" +
+	"payment_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tpaymentId\x12A\n" +
+	"\btransfer\x18\x02 \x01(\v2\x1d.transfer.v1.IncomingTransferB\x06\xbaH\x03\xc8\x01\x01R\btransfer\x12C\n" +
 	"\vreceived_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampB\x06\xbaH\x03\xc8\x01\x01R\n" +
 	"receivedAt:\x0e\xca\xf3\x18\n" +
 	"payment_id\"\xce\x01\n" +
@@ -598,12 +599,12 @@ var file_incomingpayments_v1_events_proto_goTypes = []any{
 	(*IncomingPaymentCreditRejected)(nil),  // 5: incomingpayments.v1.IncomingPaymentCreditRejected
 	(*IncomingPaymentReturned)(nil),        // 6: incomingpayments.v1.IncomingPaymentReturned
 	(*IncomingPaymentOverdue)(nil),         // 7: incomingpayments.v1.IncomingPaymentOverdue
-	(*v1.Payment)(nil),                     // 8: payment.v1.Payment
+	(*v1.IncomingTransfer)(nil),            // 8: transfer.v1.IncomingTransfer
 	(*timestamppb.Timestamp)(nil),          // 9: google.protobuf.Timestamp
-	(v1.CreditRejectionReason)(0),          // 10: payment.v1.CreditRejectionReason
+	(v11.CreditRejectionReason)(0),         // 10: payment.v1.CreditRejectionReason
 }
 var file_incomingpayments_v1_events_proto_depIdxs = []int32{
-	8,  // 0: incomingpayments.v1.IncomingPaymentReceived.payment:type_name -> payment.v1.Payment
+	8,  // 0: incomingpayments.v1.IncomingPaymentReceived.transfer:type_name -> transfer.v1.IncomingTransfer
 	9,  // 1: incomingpayments.v1.IncomingPaymentReceived.received_at:type_name -> google.protobuf.Timestamp
 	9,  // 2: incomingpayments.v1.IncomingPaymentReviewRequested.requested_at:type_name -> google.protobuf.Timestamp
 	9,  // 3: incomingpayments.v1.IncomingPaymentCleared.cleared_at:type_name -> google.protobuf.Timestamp

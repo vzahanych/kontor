@@ -22,19 +22,24 @@ The version follows the order of work of the founding description. `incoming-pay
 | Periodic job | One, which finds payments that have waited too long and records the event `IncomingPaymentOverdue` for each |
 | Classified data | Personal and financial fields in tables and in events |
 
-The three services whose events it consumes, `gateway`, `screening` and `booking`, do not exist yet. The first version therefore has to work with services that are declared by their contracts only.
+The three services whose events it consumes, `gateway`, `screening` and `booking`, do not exist yet. The first version therefore has to work with services that are declared by their contracts only. The document `reference/docs/payment-gateway.md` describes how `gateway` receives transfers from networks such as SEPA, SWIFT and public ledgers and converts them into one format.
 
 ## Project layout
 
 The folder `reference/` of the framework's repository is the Kontor project of the reference service. A Kontor project is one repository that holds the contracts of all services and one folder per service. The contracts live outside the service folders, because a contract is used by the service that owns it and by every service that calls it or consumes its events.
 
+A project is the declaration of one product, as the section "Framework and product" of the founding description describes. The framework defines the envelope of an event, the options of a contract and the rules for a change, and the project defines which events, services, topics and environments exist.
+
 ```
-kontor.yaml                           project settings: environments and shared limits
+kontor.yaml                           project settings: product, environments and shared limits
+environments/                         what the components of each environment hold for the project
+docs/                                 the documents of the product
 go.mod                                one Go module for the project
 proto/                                all contracts of the project
   incomingpayments/v1/service.proto
   incomingpayments/v1/events.proto
   payment/v1/payment.proto            types shared by several services
+  transfer/v1/transfer.proto
 gen/                                  regenerated: Go messages of all contracts
 services/
   incoming-payments/
@@ -58,7 +63,39 @@ Every file of a service belongs to one of three groups, and the group decides wh
 
 ## Declarations
 
-A service is declared in three places: its manifest, its contracts, and its schema with the queries.
+A product is declared in its project settings and in its services. A service is declared in three places: its manifest, its contracts, and its schema with the queries.
+
+### The project settings
+
+The project settings are the file `kontor.yaml`. They name the product and hold everything that differs between its environments, so a manifest and a contract are the same in every environment.
+
+```yaml
+product: payments-hub
+environments:
+  production:
+    entry: kontor.bank.example:443
+    trust: environments/production.pem
+    registry: registry.kontor.bank.example:443
+    oidc:
+      - name: staff
+        type: standard
+        issuer: https://login.kontor.bank.example/realms/kontor
+    settings:
+      gateway:
+        networks: [sepa_sct, t2, swift]
+```
+
+- **`product`** is the name of the product, in small letters, digits and single hyphens. The name `kontor` is reserved for the framework. The contracts of the product are registered under this name, as `19-schema-registry.md` describes. The name is not changed after the first deployment.
+- **`entry`** and **`trust`** are the address of the entry point and the file with the root certificate, as `17-admin-package.md` describes.
+- **`registry`** is the address of the schema registry, a host name with a port. Only `kontor deploy` uses it, and it trusts the certificate of `trust` there.
+- **`oidc`** declares the providers, as the section "OIDC providers" describes.
+- **`settings`** holds the settings of a service that belong to its subject, under the name of the service. The example names the payment networks that the service `gateway` connects to. The deployment generator passes the content to the service as a file and does not interpret it. The command checks only that the service exists, and the service checks the content at its start. A secret does not belong there, because the file lies in Git, and a service reads its secrets from Vault.
+
+An environment runs one product. The topics, the databases and the certificates are named after the services alone, so two products in one environment could use the same name for different things. A second product gets environments of its own.
+
+The file `environments/<environment>.yaml` lists what the services need from the components of one environment: the databases, the topics with their access rights, and the tenants, data classes and services for which Vault holds keys and identities. The charts `platform` and `vault-config` receive this file as values and contain no name of a service themselves. It is written by hand until the deployment generator derives it from the manifests and the project settings.
+
+The command reads `entry`, `trust` and `oidc` so far. `product`, `registry` and `settings` are read from step 5 on, and the format of the shared limits is still open.
 
 ### The manifest
 
@@ -71,7 +108,7 @@ contracts:
   rpc: [proto/incomingpayments/v1/service.proto]
   publishes: [proto/incomingpayments/v1/events.proto]
   consumes:
-    - gateway.v1.PaymentMessageReceived
+    - gateway.v1.IncomingTransferReceived
     - gateway.v1.ReturnMessageSent
     - screening.v1.ManualReviewRequested
     - screening.v1.ScreeningCleared
@@ -89,13 +126,8 @@ database:
   name: incoming_payments
   pool: 8
   classified_columns:
-    incoming_payment.end_to_end_id: personal
     incoming_payment.amount: financial
-    incoming_payment.creditor_name: personal
-    incoming_payment.creditor_account: personal
-    incoming_payment.debtor_name: personal
-    incoming_payment.debtor_account: personal
-    incoming_payment.remittance_info: personal
+    incoming_payment.transfer: personal
 retention_years: 10
 jobs:
   - name: overdue-check
@@ -148,7 +180,7 @@ The first version has eight generators. Each reads declarations and writes files
 | Runtime tables | Manifest | Migrations for the events table of each aggregate with the partitions of its years, the outbox, the seven tables of the inbox, the job runs and the four tables of the audit log, the tenant policy of every table, the check constraints of the classified columns and the rights of the database roles |
 | Service | Manifests and contracts | The interface of the business files, the transaction type, one handler per consumed event, one entry per RPC method with its allowed callers, one client per called service, the list of jobs, and `main.go`, which wires the runtime library, the generated code and the business files |
 | Business skeleton | Manifest and contracts | One empty function per consumed event, per RPC method, per job and per event of an aggregate, and one per aggregate that writes its read tables, in `internal/logic/`. These files are created once. |
-| Deployment | Manifest and project settings | Helm chart with one workload per process role, scaling rules, disruption budget, pooler configuration with its user name map, migration job, topics with their access rights, Vault roles and policies |
+| Deployment | Manifest and project settings | Helm chart with one workload per process role, scaling rules, disruption budget, pooler configuration with its user name map, migration job, topics with their access rights, Vault roles and policies, the file with the settings of the service |
 | Stand-ins | Contracts of services without code | Sample events and a responder for their RPC methods, for tests and for the local environment |
 
 ### How generated code calls business logic
@@ -157,7 +189,7 @@ The generated code reaches the business files through one Go interface per servi
 
 ```go
 type Logic interface {
-	OnPaymentMessageReceived(ctx context.Context, tx *Tx, e *gatewayv1.PaymentMessageReceived) error
+	OnIncomingTransferReceived(ctx context.Context, tx *Tx, e *gatewayv1.IncomingTransferReceived) error
 	OnScreeningCleared(ctx context.Context, tx *Tx, e *screeningv1.ScreeningCleared) error
 	GetIncomingPayment(ctx context.Context, q *Queries, req *GetIncomingPaymentRequest) (*GetIncomingPaymentResponse, error)
 	OverdueCheck(ctx context.Context, tx *Tx) (done bool, err error)
@@ -243,7 +275,7 @@ Topics are created only by the deployment generator, and the broker does not cre
 
 The broker is Apache Kafka, run by the Strimzi operator, with Apicurio Registry as the schema registry. The same three components run in every environment. The registry keeps its content in topics of the broker and logs in to the broker with a certificate, so it needs neither a database nor a password.
 
-A service never connects to the registry, and only the command `kontor` reads and writes it. The message types of a service's contracts are compiled into its binary, and the envelope of an event names its type, so a service encodes and decodes an event without looking up a schema. `kontor deploy` compares each contract of a service with the version that is registered in the target environment, stops when the change breaks a caller or a consumer, and registers the new version before the rollout. The registry is therefore the record of the contracts that an environment runs, and its outage stops deployments and leaves the running services unaffected.
+A service never connects to the registry, and only the command `kontor` reads and writes it. The message types of a service's contracts are compiled into its binary, and the envelope of an event names its type, so a service encodes and decodes an event without looking up a schema. `kontor deploy` compares each contract of a service with every version that is registered in the target environment, stops when the change breaks a caller, a consumer or a stored event, and registers the new version before the rollout. The registry is therefore the record of the contracts that an environment has run, and its outage stops deployments and leaves the running services unaffected. The document `19-schema-registry.md` describes the versions of a contract, the rules for a change and the operation of the registry.
 
 ### Periodic jobs
 
@@ -385,6 +417,16 @@ Loki was chosen as the log store for two properties. It accepts OTLP without a f
 
 The backend has two limits in this version. Prometheus, Jaeger and Loki run as one instance each in every environment, because none of them stores its data on more than one instance without a further component. Access is not limited by certificate name, so the collector and each store accept every client that presents a certificate of the environment's CA. A person has no such certificate and therefore cannot open the interfaces of the stores. None of the stores verifies the token of an OIDC provider itself, so access for a person needs a further component in front of them, which this version does not contain.
 
+### What a deployment never deletes
+
+`kontor deploy` creates and changes, and it deletes nothing that holds records or keys. A name that disappears from a project can be a mistake, and the deletion of a topic, a database or a year key cannot be undone. Three rules follow from this.
+
+- **The product of an environment is fixed.** The first deployment stores the name of the product in the environment. A later deployment of a project with another name is refused before it changes anything.
+- **A missing declaration stops the deployment.** The command compares the project with what the environment holds. When a service, a topic, a database, a data class or a tenant is no longer declared, it lists each one and ends without a change.
+- **A removal is a step of its own.** A person removes the named object with its own command, after the records behind it have reached the end of their retention period or have been archived. The format of this command is open, and it needs the approval of a second person as the discard of an event does.
+
+The charts do not enforce these rules. A topic that is missing from the values is removed by Helm, and Strimzi then deletes it in the broker together with its events. The comparison therefore has to run before the charts are applied, and the deployment generator marks topics and databases so that Helm keeps them.
+
 ## Key exchange of the components
 
 The founding description demands the key-exchange group SecP384r1MLKEM1024 on every connection, and the first step of the implementation tested this for the ten components that a service, the command `kontor` or the collector connects to. Seven of them negotiate the group, and Apicurio Registry, the OpenTelemetry Collector and Jaeger cannot. The test opens a TLS 1.3 connection to a component and offers a single group, so the handshake succeeds only when the component accepts that group. It does this for the required group and for five others: the hybrid groups X25519MLKEM768 and SecP256r1MLKEM768 and the curves P-384, X25519 and P-256 without ML-KEM.
@@ -406,7 +448,7 @@ PgBouncer and PostgreSQL accept the required group and refuse the five others. P
 
 The broker negotiates the required group and also accepts P-384 without ML-KEM. Kafka has no setting for key-exchange groups, so the list is passed to the JVM and applies to every listener of the broker. P-384 is on the list because two kinds of client of the broker do not offer the hybrid group. The registry cannot offer it, and the operators of Strimzi run with the default groups of their JDK, which do not contain it. A client that offers only the required group negotiates it, which the login check of the local environment confirms for the connection of a service.
 
-Apicurio Registry needs a recorded exception, and this paragraph is its record. The image of the registry runs OpenJDK 21, whose TLS implementation has no hybrid group, so the JVM rejects the name SecP384r1MLKEM1024 as unsupported. The exception covers the connection of a client to the registry and the connection of the registry to the broker. Both use TLS 1.3 with ECDH on P-384, a curve that the founding description does not exclude, and both carry schemas and no customer data. A program that reads the registry has to offer P-384 on that connection. The command `kontor` is the only such program, because a service never connects to the registry, so the exception does not weaken the key exchange of any service. The exception ends when the image of the registry contains a JDK that has the group, as the OpenJDK 25 of the broker's image does. P-384 is removed from the broker's list when the operators of Strimzi are set to the hybrid group as well.
+Apicurio Registry needs a recorded exception, and this paragraph is its record. The image of the registry runs OpenJDK 21, whose TLS implementation has no hybrid group, so the JVM rejects the name SecP384r1MLKEM1024 as unsupported. The exception covers the connection of a client to the registry and the connection of the registry to the broker. Both use TLS 1.3 with ECDH on P-384, a curve that the founding description does not exclude, and both carry schemas and no customer data. A program that reads the registry has to offer P-384 on that connection. The command `kontor` is the only such program, because a service never connects to the registry, so the exception does not weaken the key exchange of any service. The exception ends when the registry runs on a JDK that has the group, which `19-schema-registry.md` designs with the OpenJDK 25 of Keycloak's pod. P-384 is removed from the broker's list when the operators of Strimzi are set to the hybrid group as well.
 
 Vault negotiates the required group and cannot be limited to it. Its listener has no setting for key-exchange groups, and Go 1.27.4, with which Vault 2.2.2 is built, does not have the setting `tlskex=pq`. Vault therefore accepts every group that a client offers, including the 256-bit curves that the founding description excludes. The group of a connection to Vault is decided by the client alone, and the runtime library offers only the required group, so Vault needs no exception.
 
@@ -421,6 +463,23 @@ Prometheus and Loki negotiate the required group and, like Vault, cannot be limi
 The kubelet needs a recorded exception, and this paragraph is its record. The kubelet is not one of the ten components but a client of every service process, whose health probes it sends to a listener of the runtime package `telemetry`. The kubelet of k3s 1.35.5 is built with Go 1.25.9, whose TLS library offers X25519MLKEM768 as its only hybrid group, so a listener that accepts SecP384r1MLKEM1024 alone refused every probe. The exception covers the connections of the kubelet to the probe listener of a service, which use TLS 1.3 with X25519MLKEM768, as its connections to the health listeners of the collector and of Jaeger do. A probe carries a path and a status. The kubelet presents no certificate and does not verify the one of the service, so the connection carries nothing that needs protection. The exception ends when the kubelet of an environment is built with a Go version whose TLS library offers the required group, which the library of Go 1.27.5 does. The document `04-telemetry-package.md` describes the listener and the test.
 
 The test covers the listeners of the ten components, and it does not cover the other connections that the components open among themselves. These are the connections of cert-manager to Vault, of the operators to the components they run, of the pods of Keycloak to each other and of every component to the Kubernetes API. Of these the groups of two are known. The operators of Strimzi use P-384, as the paragraph on the broker states, and two pods of Keycloak negotiated the required group on their port 7800 in a test. The script `deploy/local/kex.sh` repeats the test. It fails when a component without an exception refuses the required group, and also when a component with an exception accepts it, which shows that the exception can end.
+
+## The client of Kafka
+
+A service reaches Kafka through `confluent-kafka-go`, the Go client of Confluent, and the connections of this client are an exception from the rule that all cryptographic code comes from the Go standard library. This section is the record of the exception. The Kafka project itself publishes a client for Java alone. Confluent maintains and supports its Go client as a product, and a bank can therefore name a vendor that is responsible for it. The client was chosen for this reason over franz-go, which is written in Go alone and is maintained mainly by one person.
+
+The client is a Go interface to the C library librdkafka. Version 2.16.1 contains librdkafka 2.16.0 and OpenSSL 3.5.8 as compiled libraries for Linux with glibc and with musl. Four rules of the design change for these connections, and for no other connection of a service.
+
+- **FIPS 140-3.** The setting `GOFIPS140=v1.26.0` does not cover OpenSSL, and the OpenSSL in the client is not a validated module. An environment that needs validated cryptography on the connections to Kafka has to link librdkafka with a validated OpenSSL provider, which the first version does not do.
+- **Enforcement of the key exchange.** The setting `tlskex=pq` does not reach OpenSSL. The package `runtime/internal/broker` offers SecP384r1MLKEM1024 alone and limits TLS 1.2 to a suite that needs a classical group, so a handshake of TLS 1.2 cannot succeed. A server with TLS 1.2 or without the hybrid group was refused in the trial with OpenSSL 3.5.5 as the server, and the tests of the package repeat the refusal of another group, of a foreign authority and of a wrong name.
+- **Observed values.** The cryptographic inventory lists what services observed on their connections. The client reports neither the group nor the certificate of a handshake, so the inventory can show for these connections only what is configured.
+- **Security updates.** A fault in librdkafka or OpenSSL is not in the vulnerability database of Go, so `govulncheck` does not report it. The pipeline of step 5 has to compare the versions of the two libraries with their own advisories, and a fix reaches a service only with a new release of the client.
+
+The private key of the service certificate is handed to the client as a text in memory and is never written to a file. The client keeps the certificate that it was created with, so `outbox` and `events` replace their client when it is one hour old.
+
+The client also changes how a program is built, because C code has to be compiled and linked. A service is built with cgo and linked statically with glibc 2.34 or later, so it needs no library in its container. A machine that builds a service therefore needs a C compiler and the static glibc.
+
+The exception ends when the Kafka project or a vendor supports a client that uses the cryptography of Go.
 
 ## Not in the first version
 
@@ -443,13 +502,16 @@ The following parts are left out, because `incoming-payments` does not need them
 - Cloud infrastructure with Pulumi, Argo CD and progressive rollouts, the hardware security module and the archive for audit batches.
 - The storage of metrics, traces and logs on more than one instance.
 - The banking modules other than Money.
+- The service `gateway` and its network modules.
 
 ## Decisions
 
-Twenty-two decisions shape this version. The table states each choice, and the named section describes it.
+Twenty-four decisions shape this version. The table states each choice, and the named section describes it.
 
 | Decision | Choice | Section |
 | --- | --- | --- |
+| Unit of configuration | One project for each product, and environments that run one product | The project settings |
+| Object that a project no longer declares | Kept, and the deployment stops | What a deployment never deletes |
 | Manifest format | YAML with a format version, checked against a JSON Schema | The manifest |
 | Write model | Events as the record of a service, with aggregates, read tables that are written in the transaction of the event, and publication through the outbox | `07-write-model.md` |
 | Broker | Apache Kafka run by Strimzi, with Apicurio Registry, in every environment | Publishing an event |
@@ -467,8 +529,8 @@ Twenty-two decisions shape this version. The table states each choice, and the n
 | Failing events | Refused, held by key, retried, or stored as unreadable, by the kind of failure | Consuming an event |
 | PostgreSQL operation | The CloudNativePG operator, with databases and roles declared without passwords | The command and the environments |
 | Certificates of the components | Requested from Vault by cert-manager, with every private key generated where it is used | The command and the environments |
-| Storage of the registry | Topics of the broker | Publishing an event |
-| Use of the registry | By the command at deployment, never by a service at run time | Publishing an event |
+| Storage of the registry | Topics of the broker | `19-schema-registry.md` |
+| Use of the registry | By the command at deployment, never by a service at run time | `19-schema-registry.md` |
 | Telemetry backend | The OpenTelemetry Collector in front of Prometheus, Jaeger and Loki, with a log agent on every node, one set in every environment | The command and the environments |
 | Identity of persons | Tokens of the OIDC providers that the project settings declare for an environment, each connected through the adapter of its type, with Keycloak in the charts for an environment without a provider of its own | OIDC providers |
 | Access of operators | An entry point that passes TLS on by the name of the server, in front of an operator interface in every service that consumes events | `17-admin-package.md` |

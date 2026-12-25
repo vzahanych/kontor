@@ -5,6 +5,7 @@ package incomingpayments.v1;
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "payment/v1/payment.proto";
+import "transfer/v1/transfer.proto";
 
 service IncomingPaymentsService {
   rpc GetIncomingPayment(GetIncomingPaymentRequest) returns (GetIncomingPaymentResponse);
@@ -19,7 +20,7 @@ message GetIncomingPaymentRequest {
 
 message GetIncomingPaymentResponse {
   IncomingPaymentSummary summary = 1 [(buf.validate.field).required = true];
-  payment.v1.Payment payment = 2 [(buf.validate.field).required = true];
+  transfer.v1.IncomingTransfer transfer = 2 [(buf.validate.field).required = true];
   // Set when the credit was rejected, and kept after the return.
   payment.v1.CreditRejectionReason rejection_reason = 3 [(buf.validate.field).enum.defined_only = true];
 }

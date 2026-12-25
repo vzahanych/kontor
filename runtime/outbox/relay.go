@@ -5,12 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
-	"net"
 	"slices"
 	"time"
 
-	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -33,9 +30,6 @@ const (
 
 	firstRetry   = time.Second
 	longestRetry = 10 * time.Second
-
-	clientAge       = time.Hour
-	clientAgeSpread = 6 * time.Minute
 )
 
 // The lock is the pair form of an advisory lock, which never collides with
@@ -63,12 +57,11 @@ type Config struct {
 
 // Relay publishes the rows of the outbox to the broker.
 type Relay struct {
-	pool    *db.Pool
-	dial    broker.DialFunc
-	options []kgo.Opt
+	pool   *db.Pool
+	client broker.Client
 
-	client  *kgo.Client
-	expires time.Time
+	producer broker.Producer
+	expires  time.Time
 
 	tracer    trace.Tracer
 	polls     metric.Int64Counter
@@ -95,52 +88,35 @@ type row struct {
 // until ctx ends, so a relay that starts before its topics or its table
 // exist waits and does not report ready.
 func Open(ctx context.Context, id *identity.Identity, pool *db.Pool, cfg Config) (*Relay, error) {
-	return open(ctx, id, pool, cfg, new(net.Dialer).DialContext)
-}
-
-func open(ctx context.Context, id *identity.Identity, pool *db.Pool, cfg Config, connect broker.DialFunc) (*Relay, error) {
-	if len(cfg.Topics) == 0 || slices.Contains(cfg.Topics, "") {
-		return nil, fmt.Errorf("outbox: the topics %q are no list of topic names", cfg.Topics)
-	}
-	seed, err := broker.Address(cfg.EnvironmentFile)
+	client, err := broker.Connect(id, cfg.EnvironmentFile)
 	if err != nil {
 		return nil, err
 	}
-	r := &Relay{pool: pool, dial: broker.Dialer(id, connect), tracer: otel.Tracer(scope)}
-	r.options = []kgo.Opt{
-		kgo.SeedBrokers(seed),
-		kgo.Dialer(r.dial),
-		// A record that one broker alone holds is lost with that broker.
-		kgo.RequiredAcks(kgo.AllISRAcks()),
-		// Every program that publishes a key has to choose the partition
-		// that the Java client chooses.
-		kgo.RecordPartitioner(kgo.StickyKeyPartitioner(nil)),
-		// A poll hands over a whole batch, so the client waits for no
-		// further record.
-		kgo.ProducerLinger(0),
-		// The client would send metrics of its own to a broker that asks
-		// for them.
-		kgo.DisableClientMetrics(),
+	return open(ctx, client, pool, cfg.Topics)
+}
+
+func open(ctx context.Context, client broker.Client, pool *db.Pool, topics []string) (*Relay, error) {
+	if len(topics) == 0 || slices.Contains(topics, "") {
+		return nil, fmt.Errorf("outbox: the topics %q are no list of topic names", topics)
 	}
+	r := &Relay{pool: pool, client: client, tracer: otel.Tracer(scope)}
 	if err := r.publish(otel.Meter(scope)); err != nil {
 		return nil, err
 	}
-	if err := r.create(); err != nil {
-		return nil, fmt.Errorf("outbox: %w", err)
-	}
-
-	if err := attempt.Await(ctx, "relay", func(ctx context.Context) error { return r.check(ctx, cfg.Topics) }); err != nil {
-		r.Close()
+	if err := attempt.Await(ctx, "relay", func(ctx context.Context) error { return r.check(ctx, topics) }); err != nil {
 		return nil, err
 	}
-	slog.InfoContext(ctx, "connected to the broker", "broker", seed, "topics", cfg.Topics)
+	if err := r.create(); err != nil {
+		return nil, err
+	}
+	slog.InfoContext(ctx, "connected to the broker", "broker", client.Address(), "topics", topics)
 	return r, nil
 }
 
 // check asks the broker for the description of every topic and the database
 // for a read of the outbox.
 func (r *Relay) check(ctx context.Context, topics []string) error {
-	if err := broker.Describe(ctx, r.client, topics); err != nil {
+	if err := r.client.Describe(ctx, topics); err != nil {
 		return err
 	}
 	return r.pool.Read(ctx, db.Shared, func(ctx context.Context, tx db.Tx) error {
@@ -149,25 +125,17 @@ func (r *Relay) check(ctx context.Context, topics []string) error {
 	})
 }
 
-// create creates the client and sets the time of its replacement. A
-// connection that stays open is not authenticated again, and the client has
-// no setting for the age of a connection.
-func (r *Relay) create() error {
-	client, err := kgo.NewClient(r.options...)
-	if err != nil {
-		return err
-	}
-	r.client = client
-	r.expires = time.Now().Add(clientAge + rand.N(clientAgeSpread))
-	return nil
+func (r *Relay) create() (err error) {
+	r.producer, err = r.client.Producer()
+	r.expires = broker.Expiry()
+	return err
 }
 
-// replace closes the client and creates a new one. Closing is the way to
-// discard the records that a client holds: it keeps a record that it could
-// not send, and it does not give up a record whose request it has sent.
+// replace closes the producer and creates a new one. Closing is the way to
+// discard the records that a producer holds.
 func (r *Relay) replace(ctx context.Context, reason string) {
-	r.client.Close()
-	// Open created a client from the same options.
+	r.producer.Close()
+	// Open created a producer with the same settings.
 	if err := r.create(); err != nil {
 		panic(err)
 	}
@@ -205,7 +173,7 @@ func (r *Relay) Run(ctx context.Context) {
 
 // Close closes the connections to the broker.
 func (r *Relay) Close() {
-	r.client.Close()
+	r.producer.Close()
 }
 
 // poll runs one transaction that publishes a batch. It reports whether the
@@ -283,9 +251,7 @@ func take(ctx context.Context, tx db.Tx) (batch []row, full bool, err error) {
 }
 
 // send hands the records of a batch to the client in the order of the rows
-// and waits until the broker has acknowledged every one of them. The client
-// sends the records of a partition in the order in which it received them,
-// and it fails every later record of a partition with a failed one.
+// and waits until the broker has acknowledged every one of them.
 func (r *Relay) send(ctx context.Context, batch []row) error {
 	ctx, cancel := context.WithTimeout(ctx, ackLimit)
 	defer cancel()
@@ -295,7 +261,7 @@ func (r *Relay) send(ctx context.Context, batch []row) error {
 	results := make(chan error, len(batch))
 	for _, row := range batch {
 		record, span := r.record(ctx, row)
-		r.client.Produce(ctx, record, func(record *kgo.Record, err error) {
+		r.producer.Produce(record, func(err error) {
 			if err == nil {
 				span.SetAttributes(
 					attribute.Int("messaging.destination.partition.id", int(record.Partition)),
@@ -327,7 +293,7 @@ func (r *Relay) send(ctx context.Context, batch []row) error {
 // record builds the record of a row and starts the span of its publish. The
 // span belongs to the trace of the transaction that wrote the row, and the
 // record carries the span to the consumer.
-func (r *Relay) record(ctx context.Context, row row) (*kgo.Record, trace.Span) {
+func (r *Relay) record(ctx context.Context, row row) (*broker.Record, trace.Span) {
 	// A row without a stored trace begins a new one, and not one below the
 	// unsampled trace of its poll.
 	format := propagation.TraceContext{}
@@ -340,19 +306,19 @@ func (r *Relay) record(ctx context.Context, row row) (*kgo.Record, trace.Span) {
 		),
 	)
 
-	record := &kgo.Record{Topic: row.topic, Value: row.payload}
+	record := &broker.Record{Topic: row.topic, Value: row.payload}
 	// An empty key stands for a record without a key, whose partition the
 	// client chooses.
 	if len(row.key) > 0 {
 		record.Key = row.key
 	}
 	for i, name := range row.names {
-		record.Headers = append(record.Headers, kgo.RecordHeader{Key: name, Value: row.values[i]})
+		record.Headers = append(record.Headers, broker.Header{Key: name, Value: row.values[i]})
 	}
 	carrier := propagation.MapCarrier{}
 	format.Inject(ctx, carrier)
 	if value, ok := carrier[traceHeader]; ok {
-		record.Headers = append(record.Headers, kgo.RecordHeader{Key: traceHeader, Value: []byte(value)})
+		record.Headers = append(record.Headers, broker.Header{Key: traceHeader, Value: []byte(value)})
 	}
 	return record, span
 }

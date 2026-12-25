@@ -8,7 +8,7 @@ import "kontor/v1/options.proto";
 import "payment/v1/payment.proto";
 
 // CreditBooked is published when a payment was credited to the account of the
-// creditor.
+// receiver.
 message CreditBooked {
   option (kontor.v1.key) = "payment_id";
 

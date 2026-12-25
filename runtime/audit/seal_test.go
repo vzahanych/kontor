@@ -262,10 +262,6 @@ type fixture struct {
 	tables  *tables
 	pool    *db.Pool
 	file    string
-
-	identity  *identity.Identity
-	authority *identitytest.Authority
-	issued    time.Time
 }
 
 // bubble runs test on the simulated clock with a stand-in for the pooler. The
@@ -277,9 +273,8 @@ func bubble(t *testing.T, test func(t *testing.T, f fixture)) {
 		"vault": {"address": %q},
 		"crypto": {"key_exchange": ["SecP384r1MLKEM1024"], "service_certificate": "ECDSA-P384"},
 		"database": {"poolers": {"incoming_payments": "127.0.0.1:5432"}},
-		"broker": {"bootstrap": %q},
 		"tenants": ["bank-a", "bank-b"]
-	}`, vault.Listen(t), seed))
+	}`, vault.Listen(t)))
 	id, err := identity.Start(t.Context(), identity.Config{
 		Service:          identitytest.Service,
 		TokenFile:        files.Token,
@@ -301,7 +296,7 @@ func bubble(t *testing.T, test func(t *testing.T, f fixture)) {
 			t.Fatal(err)
 		}
 		defer pool.Close()
-		test(t, fixture{standin, content, pool, files.Environment, id, vault.Authority, issued})
+		test(t, fixture{standin, content, pool, files.Environment})
 	})
 }
 

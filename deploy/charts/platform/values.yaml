@@ -9,12 +9,9 @@ postgresql:
   # Each database gets the roles <name>_owner and <name>_app and a PgBouncer
   # named after the pooler certificate. The owner role is reached with the
   # migration certificate, the application role only through the pooler, which
-  # accepts the service certificate.
-  databases:
-    - name: incoming_payments
-      service: incoming-payments
-      pooler: incoming-payments-pgbouncer
-      migration: incoming-payments-migration
+  # accepts the service certificate. An entry has the name of the database and
+  # the certificate names service, pooler and migration.
+  databases: []
 
 pgbouncer:
   image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1-202611251233-trixie
@@ -24,21 +21,12 @@ kafka:
   version: 4.4.0
   replicas: 3
   storage: 20Gi
-  # An audit topic has one partition, which keeps the batches of a tenant in
-  # their order, and it has no time limit.
-  topics:
-    - name: incomingpayments.v1
-      partitions: 12
-    - name: kontor.audit.incoming-payments
-      partitions: 1
-      config:
-        retention.ms: -1
-  # A user is named after its certificate. It may write to its own topics and
-  # read the topics it lists.
-  users:
-    - name: incoming-payments
-      writes: [incomingpayments.v1, kontor.audit.incoming-payments]
-      reads: [gateway.v1, screening.v1, booking.v1, kontor.audit.incoming-payments]
+  # An entry has a name, the number of partitions and optionally the settings
+  # of the topic in config.
+  topics: []
+  # A user is named after its certificate. It may write to the topics in writes
+  # and read the ones in reads.
+  users: []
 
 registry:
   image: quay.io/apicurio/apicurio-registry:3.4.1

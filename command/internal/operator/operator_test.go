@@ -562,7 +562,7 @@ func TestStoredLogin(t *testing.T) {
 	f.expectReceived()
 }
 
-const heldEvent = `{"event":"gateway.v1/3/%d","id":"event-1","type":"gateway.v1.PaymentMessageReceived","key":"payment-1","state":"held",` +
+const heldEvent = `{"event":"gateway.v1/3/%d","id":"event-1","type":"gateway.v1.IncomingTransferReceived","key":"payment-1","state":"held",` +
 	`"reason":"the currency \u001b[2JXTS is unknown","held_at":"2026-12-24T09:12:46.310992Z","waiting":12%s}`
 
 const discardOfHeld = `,"discard":{"id":"` + requestID + `","grounds":"a \u202etest","requested_by":"staff:second","requested_at":"2026-12-24T10:02:11Z"}`
@@ -579,8 +579,8 @@ func TestLists(t *testing.T) {
 	if err := f.events(); err != nil {
 		t.Fatal(err)
 	}
-	f.expectOutput(`gateway.v1/3/7      held  2026-12-24T09:12:46Z  12 waiting  gateway.v1.PaymentMessageReceived  payment-1  "the currency \x1b[2JXTS is unknown"
-gateway.v1/3/48210  held  2026-12-24T09:12:46Z  12 waiting  gateway.v1.PaymentMessageReceived  payment-1  "the currency \x1b[2JXTS is unknown"  discard ` + requestID + ` requested by staff:second: "a \u202etest"
+	f.expectOutput(`gateway.v1/3/7      held  2026-12-24T09:12:46Z  12 waiting  gateway.v1.IncomingTransferReceived  payment-1  "the currency \x1b[2JXTS is unknown"
+gateway.v1/3/48210  held  2026-12-24T09:12:46Z  12 waiting  gateway.v1.IncomingTransferReceived  payment-1  "the currency \x1b[2JXTS is unknown"  discard ` + requestID + ` requested by staff:second: "a \u202etest"
 `)
 	if err := f.events("refused"); err != nil {
 		t.Fatal(err)

@@ -111,6 +111,7 @@ func load(cfg Config) (*Identity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
+	i.anchors = anchors
 	i.roots = x509.NewCertPool()
 	if !i.roots.AppendCertsFromPEM(anchors) {
 		return nil, fmt.Errorf("identity: %s holds no certificate", file)

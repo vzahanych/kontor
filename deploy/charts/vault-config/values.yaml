@@ -1,3 +1,15 @@
 # true for the first installation, when Vault has no PKI engine yet. Vault then
 # starts with a self-signed certificate, and the issuers are left out.
 bootstrap: false
+
+# The year keys are created for every tenant.
+tenants: []
+
+# A service creates and opens data keys of its dataClasses. It opens the ones
+# of the services in opens as well, whose classified events it consumes.
+services: []
+
+# The entries of the chart platform. The pooler and the migration of a
+# database need certificates.
+postgresql:
+  databases: []

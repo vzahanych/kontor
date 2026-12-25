@@ -12,8 +12,7 @@ import (
 
 const getPayment = `-- name: GetPayment :one
 select id, received_at, status_changed_at, settlement_date, overdue, status, rejection_reason,
-  transaction_id, end_to_end_id, amount, currency,
-  debtor_name, debtor_account, creditor_name, creditor_account, remittance_info
+  network, amount, transfer
 from incoming_payment
 where id = $1
 `
@@ -26,15 +25,9 @@ type GetPaymentRow struct {
 	Overdue         bool
 	Status          string
 	RejectionReason *string
-	TransactionID   string
-	EndToEndID      IncomingPaymentEndToEndID
+	Network         string
 	Amount          IncomingPaymentAmount
-	Currency        string
-	DebtorName      IncomingPaymentDebtorName
-	DebtorAccount   IncomingPaymentDebtorAccount
-	CreditorName    IncomingPaymentCreditorName
-	CreditorAccount IncomingPaymentCreditorAccount
-	RemittanceInfo  IncomingPaymentRemittanceInfo
+	Transfer        IncomingPaymentTransfer
 }
 
 func (q *Queries) GetPayment(ctx context.Context, id string) (GetPaymentRow, error) {
@@ -48,15 +41,9 @@ func (q *Queries) GetPayment(ctx context.Context, id string) (GetPaymentRow, err
 		&i.Overdue,
 		&i.Status,
 		&i.RejectionReason,
-		&i.TransactionID,
-		&i.EndToEndID,
+		&i.Network,
 		&i.Amount,
-		&i.Currency,
-		&i.DebtorName,
-		&i.DebtorAccount,
-		&i.CreditorName,
-		&i.CreditorAccount,
-		&i.RemittanceInfo,
+		&i.Transfer,
 	)
 	return i, err
 }
@@ -155,10 +142,9 @@ func (q *Queries) ListWaitingPayments(ctx context.Context, arg ListWaitingPaymen
 const upsertPayment = `-- name: UpsertPayment :exec
 insert into incoming_payment (
   id, received_at, status_changed_at, settlement_date, overdue, status, rejection_reason,
-  transaction_id, end_to_end_id, amount, currency,
-  debtor_name, debtor_account, creditor_name, creditor_account, remittance_info
+  network, amount, transfer
 ) values (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
 on conflict (tenant_id, id) do update set
   status_changed_at = excluded.status_changed_at,
@@ -175,15 +161,9 @@ type UpsertPaymentParams struct {
 	Overdue         bool
 	Status          string
 	RejectionReason *string
-	TransactionID   string
-	EndToEndID      IncomingPaymentEndToEndID
+	Network         string
 	Amount          IncomingPaymentAmount
-	Currency        string
-	DebtorName      IncomingPaymentDebtorName
-	DebtorAccount   IncomingPaymentDebtorAccount
-	CreditorName    IncomingPaymentCreditorName
-	CreditorAccount IncomingPaymentCreditorAccount
-	RemittanceInfo  IncomingPaymentRemittanceInfo
+	Transfer        IncomingPaymentTransfer
 }
 
 func (q *Queries) UpsertPayment(ctx context.Context, arg UpsertPaymentParams) error {
@@ -195,15 +175,9 @@ func (q *Queries) UpsertPayment(ctx context.Context, arg UpsertPaymentParams) er
 		arg.Overdue,
 		arg.Status,
 		arg.RejectionReason,
-		arg.TransactionID,
-		arg.EndToEndID,
+		arg.Network,
 		arg.Amount,
-		arg.Currency,
-		arg.DebtorName,
-		arg.DebtorAccount,
-		arg.CreditorName,
-		arg.CreditorAccount,
-		arg.RemittanceInfo,
+		arg.Transfer,
 	)
 	return err
 }

@@ -19,14 +19,21 @@ The environment and the thirteen packages of the runtime library exist so far. E
 
 ## Environment
 
-The environment is the set of components that a service connects to, and every environment runs them from the same charts. The components are established projects, so Kontor's own part is the configuration in the folder `deploy/` of the framework's repository, which has nineteen parts. Step 1 builds six of them, and step 2 adds the programs that test the packages `identity`, `telemetry`, `db`, `outbox`, `eventstore`, `inbox`, `events` and `jobs` and the package that these programs share. Step 3 adds the program that tests `fieldcrypt` and the one that tests the generated program of a service, and step 4 the ones that test `audit` and `oidc`. `deploy/README.md` describes them, and the section "The command and the environments" of the first version describes their design.
+The environment is the set of components that a service connects to, and every environment runs them from the same charts. The components are established projects, so Kontor's own part is the configuration in the folder `deploy/` of the framework's repository, which has four parts. Step 1 builds them. `deploy/README.md` describes them, and the section "The command and the environments" of the first version describes their design.
 
 | Part | Content |
 | --- | --- |
-| `charts/vault-config/` | Vault's server certificate, the scripts that configure Vault, and the cert-manager issuers that sign with Vault's PKI engine |
-| `charts/platform/` | The PostgreSQL cluster with its databases and roles, one PgBouncer per database, the Kafka cluster with its topics and users, Apicurio Registry, the telemetry backend, Keycloak with its realm, and the entry point |
-| `charts/check/` | The jobs that test the certificate logins and the path of telemetry to its stores, and the jobs that run the programs of `identity/`, `telemetry/`, `db/`, `outbox/`, `eventstore/`, `audit/`, `fieldcrypt/`, `inbox/`, `events/`, `jobs/`, `oidc/` and `service/` together with the generated program of `incoming-payments` |
+| `charts/vault-config/` | Vault's server certificate, the scripts that configure Vault with the keys and identities that a project declares, and the cert-manager issuers that sign with Vault's PKI engine |
+| `charts/platform/` | The PostgreSQL cluster and the Kafka cluster with the databases, roles, topics and users that a project declares, one PgBouncer per database, Apicurio Registry, the telemetry backend, Keycloak with its realm, and the entry point |
 | `kex/` | A program that tests which key exchange groups a component accepts |
+| `local/` | The scripts that create and delete the local environment, the cluster definition and the values of all charts |
+
+The tests that run in the environment need a service, so they belong to the reference project and lie in its folder `reference/check/`, where `README.md` describes them. Step 1 builds the first two parts and the program `login/`, and step 2 adds the programs that test the packages `identity`, `telemetry`, `db`, `outbox`, `eventstore`, `inbox`, `events` and `jobs` and the package that these programs share. Step 3 adds the program that tests `fieldcrypt` and the one that tests the generated program of a service, and step 4 the ones that test `audit` and `oidc`.
+
+| Part | Content |
+| --- | --- |
+| `check.sh` | The script that builds the programs and runs all tests |
+| `chart/` | The jobs that test the certificate logins and the path of telemetry to its stores, and the jobs that run the programs of `identity/`, `telemetry/`, `db/`, `outbox/`, `eventstore/`, `audit/`, `fieldcrypt/`, `inbox/`, `events/`, `jobs/`, `oidc/` and `service/` together with the generated program of `incoming-payments` |
 | `login/` | A program that logs in at Keycloak as a person, examines the access token and sends requests with it to the program of `oidc/`, or uses the command `kontor` as two operators |
 | `identity/` | A program that tests the runtime package `identity` as a process of `incoming-payments` |
 | `telemetry/` | A program that tests the runtime package `telemetry` as a process of `incoming-payments` |
@@ -41,17 +48,16 @@ The environment is the set of components that a service connects to, and every e
 | `oidc/` | A program that tests the runtime package `oidc` as a process of `incoming-payments` |
 | `service/` | A program that tests the generated program of `incoming-payments`, and the business functions with which that program runs in the test |
 | `report/` | The package that the twelve programs share: the lines that they print, the reading of Prometheus, Jaeger and Loki, and the publishing of events as another service |
-| `local/` | The scripts that create, check and delete the local environment, the cluster definition and the values of all charts |
 
 Keycloak is the OIDC provider of the local environment, as the section "OIDC providers" of the first version describes. Its realm `kontor` issues the token that the operator interface of the package `admin` demands, which is signed with ES384, bound to a key of the client with DPoP and names the audience `kontor`, the login with two factors and the groups of the person. A person reaches Keycloak and the operator interfaces from outside the cluster through the entry point of the chart `platform`, which `17-admin-package.md` describes.
 
 ## Declaration formats
 
-A declaration is a file that a developer writes, and the framework defines its format. The first version defines three formats, which the sections "Project layout" and "Declarations" of the first version describe. The declarations of `incoming-payments` in the folder `reference/` fix the manifest and the contract options. The file `kontor.yaml` there declares the local environment with its entry point, root certificate and OIDC provider. The rest of the format of the project settings is open.
+A declaration is a file that a developer writes, and the framework defines its format. The first version defines three formats, which the sections "Project layout" and "Declarations" of the first version describe. The declarations of `incoming-payments` in the folder `reference/` fix the manifest and the contract options. The file `kontor.yaml` there declares the local environment with its entry point, root certificate and OIDC provider. The section "The project settings" of the first version describes the format, in which the shared limits are still open.
 
 | Format | Content |
 | --- | --- |
-| Project settings in `kontor.yaml` | The environments of a project with their entry points, root certificates and OIDC providers, and the limits that its services share |
+| Project settings in `kontor.yaml` | The name of the product, its environments with their entry points, root certificates, registries, OIDC providers and the settings of single services, and the limits that its services share |
 | Manifest in `service.yaml` | The contracts, topics, aggregates, database, retention period, jobs, size, scaling bounds and data classes of one service, checked against the JSON Schema `command/internal/project/service.schema.json` |
 | Contract options | The Protocol Buffers options `data_class` on a field and `key` on an event message, in `proto/kontor/v1/options.proto` |
 

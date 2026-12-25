@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package cardissuer.v1;
+
+import "buf/validate/validate.proto";
+import "kontor/v1/options.proto";
+
+message CardIssued {
+  option (kontor.v1.key) = "card_id";
+
+  string card_id = 1 [(buf.validate.field).string.uuid = true];
+  string holder_name = 2 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.min_len = 1
+  ];
+}

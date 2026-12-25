@@ -26,6 +26,7 @@ type Config struct {
 type Identity struct {
 	service    string
 	roots      *x509.CertPool
+	anchors    []byte
 	groups     []tls.CurveID
 	exceptions map[string]tls.CurveID
 	kubelet    tls.CurveID

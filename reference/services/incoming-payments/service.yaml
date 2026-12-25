@@ -4,7 +4,7 @@ contracts:
   rpc: [proto/incomingpayments/v1/service.proto]
   publishes: [proto/incomingpayments/v1/events.proto]
   consumes:
-    - gateway.v1.PaymentMessageReceived
+    - gateway.v1.IncomingTransferReceived
     - gateway.v1.ReturnMessageSent
     - screening.v1.ManualReviewRequested
     - screening.v1.ScreeningCleared
@@ -22,13 +22,8 @@ database:
   name: incoming_payments
   pool: 8
   classified_columns:
-    incoming_payment.end_to_end_id: personal
     incoming_payment.amount: financial
-    incoming_payment.creditor_name: personal
-    incoming_payment.creditor_account: personal
-    incoming_payment.debtor_name: personal
-    incoming_payment.debtor_account: personal
-    incoming_payment.remittance_info: personal
+    incoming_payment.transfer: personal
 retention_years: 10
 jobs:
   - name: overdue-check

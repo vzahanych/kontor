@@ -60,9 +60,9 @@ func TestRules(t *testing.T) {
 			want: []string{"services/screening/service.yaml: a service with events or RPC methods needs a database"},
 		},
 		{
-			name: "contract that does not compile", file: "proto/payment/v1/payment.proto",
-			old: "Party debtor = 5", new: "Person debtor = 5",
-			want: []string{"payment/v1/payment.proto:", "Person"},
+			name: "contract that does not compile", file: "proto/transfer/v1/transfer.proto",
+			old: "Party sender = 5", new: "Person sender = 5",
+			want: []string{"transfer/v1/transfer.proto:", "Person"},
 		},
 		{
 			name: "contract that imports a state", file: "proto/booking/v1/events.proto",
@@ -76,23 +76,23 @@ func TestRules(t *testing.T) {
 		},
 		{
 			name: "event without a key", file: "proto/gateway/v1/events.proto",
-			old: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"payment_id\";", new: "message ReturnMessageSent {",
+			old: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"transfer_id\";", new: "message ReturnMessageSent {",
 			want: []string{"proto/gateway/v1/events.proto: the event ReturnMessageSent has no option key"},
 		},
 		{
 			name: "key that is no field", file: "proto/gateway/v1/events.proto",
-			old: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"payment_id\";", new: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"payment\";",
+			old: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"transfer_id\";", new: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"payment\";",
 			want: []string{"proto/gateway/v1/events.proto: the key payment of the event ReturnMessageSent is not a field of the type string"},
 		},
 		{
 			name: "key that is no string", file: "proto/gateway/v1/events.proto",
-			old: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"payment_id\";", new: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"sent_at\";",
+			old: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"transfer_id\";", new: "message ReturnMessageSent {\n  option (kontor.v1.key) = \"sent_at\";",
 			want: []string{"the key sent_at of the event ReturnMessageSent is not a field of the type string"},
 		},
 		{
-			name: "classified number", file: "proto/payment/v1/payment.proto",
-			old: "message Party {", new: "message Party {\n  int64 number = 3 [(kontor.v1.data_class) = DATA_CLASS_PERSONAL];",
-			want: []string{"proto/payment/v1/payment.proto: the field payment.v1.Party.number has a data class and the type int64, which is neither string nor bytes"},
+			name: "classified number", file: "proto/transfer/v1/transfer.proto",
+			old: "message Party {", new: "message Party {\n  int64 number = 7 [(kontor.v1.data_class) = DATA_CLASS_PERSONAL];",
+			want: []string{"proto/transfer/v1/transfer.proto: the field transfer.v1.Party.number has a data class and the type int64, which is neither string nor bytes"},
 		},
 		{
 			name: "consumed event that nobody publishes", file: manifest,

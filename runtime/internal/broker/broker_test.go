@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestAddress(t *testing.T) {
+func TestConnect(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "environment.json")
 	tests := []struct{ content, want string }{
 		{`{"broker": {"bootstrap": "kafka.platform.svc:9093"}}`, "kafka.platform.svc:9093"},
@@ -18,8 +18,9 @@ func TestAddress(t *testing.T) {
 		if err := os.WriteFile(file, []byte(test.content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if address, err := Address(file); address != test.want || (err == nil) != (test.want != "") {
-			t.Errorf("the settings %s give the broker %q: %v", test.content, address, err)
+		connection, err := Connect(nil, file)
+		if (err == nil) != (test.want != "") || err == nil && connection.Address() != test.want {
+			t.Errorf("the settings %s give the connection %+v: %v", test.content, connection, err)
 		}
 	}
 }

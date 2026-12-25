@@ -56,8 +56,8 @@ func generate(t *testing.T, queries, columns string) (map[string][]byte, error) 
 }
 
 func TestTypes(t *testing.T) {
-	files, err := generate(t, `-- name: ReplaceAccounts :execrows
-update incoming_payment set debtor_account = @debtor_account, rejection_reason = @reason, settlement_date = @day
+	files, err := generate(t, `-- name: ReplaceTransfer :execrows
+update incoming_payment set transfer = @transfer, rejection_reason = @reason, settlement_date = @day
 where id = @id;
 
 -- name: WholePayment :one
@@ -68,10 +68,10 @@ select * from incoming_payment where id = $1 and received_at > sqlc.narg(after):
 	}
 	for name, wants := range map[string][]string{
 		"further.sql.go": {
-			"DebtorAccount IncomingPaymentDebtorAccount\n", "Reason        *string\n", "Day           time.Time\n",
+			"Transfer IncomingPaymentTransfer\n", "Reason   *string\n", "Day      time.Time\n",
 			"After *time.Time\n", "(IncomingPayment, error)",
 		},
-		"models.go": {"type IncomingPayment struct", "EndToEndID      IncomingPaymentEndToEndID\n", "SettlementDate  time.Time\n"},
+		"models.go": {"type IncomingPayment struct", "Transfer        IncomingPaymentTransfer\n", "SettlementDate  time.Time\n"},
 	} {
 		for _, want := range wants {
 			if content := string(files[service+"/internal/gen/"+name]); !strings.Contains(content, want) {
@@ -98,7 +98,7 @@ func TestRefusals(t *testing.T) {
 		},
 		{
 			name:    "copy",
-			queries: "-- name: CopyPayments :copyfrom\ninsert into incoming_payment (id, currency) values ($1, $2);\n",
+			queries: "-- name: CopyPayments :copyfrom\ninsert into incoming_payment (id, network) values ($1, $2);\n",
 			want:    []string{service + "/db/queries: a query has one of the commands :copyfrom, "},
 		},
 		{

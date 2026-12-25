@@ -41,7 +41,7 @@ func TestServicesCompile(t *testing.T) {
 		"clock": "contracts: {rpc: [proto/clock/v1/service.proto]}\n",
 		"entry": "contracts: {rpc: [proto/ledger/v2/service.proto], publishes: [proto/ledger/v2/events.proto]}\ntopics: {ledger.v2: {partitions: 1}}\n" +
 			"aggregates: {account: {events: proto/ledger/v2/events.proto, state: state/account.proto}}\n",
-		"reader": "contracts: {consumes: [ledger.v2.AccountOpened, gateway.v1.PaymentMessageReceived], calls: [ledger.v2.LedgerService.GetAccount]}\ndata_classes: [personal]\n",
+		"reader": "contracts: {consumes: [ledger.v2.AccountOpened, gateway.v1.IncomingTransferReceived], calls: [ledger.v2.LedgerService.GetAccount]}\ndata_classes: [personal]\n",
 		"timer": "contracts: {calls: [ledger.v2.LedgerService.GetAccount, incomingpayments.v1.IncomingPaymentsService.GetIncomingPayment, ledger.v2.LedgerService.CountAccounts]}\n" +
 			"data_classes: [personal, financial]\njobs: [{name: close-day, every: 24h}, {name: poll, every: 90s}]\n",
 	}
@@ -86,19 +86,62 @@ func TestServicesCompile(t *testing.T) {
 		t.Error("the service reader can call a method that it does not declare")
 	}
 
+	useRuntime(t, root)
+	runGo(t, root, "vet", "./services/clock/...", "./services/entry/...", "./services/reader/...", "./services/timer/...")
+}
+
+// A product that shares nothing with the reference project shows that the
+// generators assume nothing about the subject of a project.
+func TestOtherProduct(t *testing.T) {
+	root := t.TempDir()
+	if err := os.CopyFS(root, os.DirFS("testdata/card-control")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"go.mod", "go.sum"} {
+		content, err := os.ReadFile(filepath.Join(reference, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGo(t, root, "mod", "edit", "-module", "card-control")
+	useRuntime(t, root)
+
+	output, unused, err := Files(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unused) > 0 {
+		t.Error(unused)
+	}
+	for name, content := range output {
+		if strings.Contains(strings.ToLower(name+string(content)), "payment") {
+			t.Errorf("%s names a payment", name)
+		}
+	}
+	if _, _, err := Write(root, output); err != nil {
+		t.Fatal(err)
+	}
+	runGo(t, root, "vet", "./...")
+}
+
+func useRuntime(t *testing.T, root string) {
+	t.Helper()
 	runtime, err := filepath.Abs("../../../runtime")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, arguments := range [][]string{
-		{"mod", "edit", "-replace", "kontor/runtime=" + runtime},
-		{"vet", "./services/clock/...", "./services/entry/...", "./services/reader/...", "./services/timer/..."},
-	} {
-		command := exec.Command("go", arguments...)
-		command.Dir = root
-		command.Env = append(os.Environ(), "GOWORK=off")
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("go %s: %s", arguments[0], output)
-		}
+	runGo(t, root, "mod", "edit", "-replace", "kontor/runtime="+runtime)
+}
+
+func runGo(t *testing.T, root string, arguments ...string) {
+	t.Helper()
+	command := exec.Command("go", arguments...)
+	command.Dir = root
+	command.Env = append(os.Environ(), "GOWORK=off")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("go %s: %s", arguments[0], output)
 	}
 }

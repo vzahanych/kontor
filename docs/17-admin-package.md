@@ -176,7 +176,7 @@ The sketch shows an entry of the list of held keys.
 {
   "event": "gateway.v1/3/48210",
   "id": "0198f1c0-1111-7000-8000-000000000001",
-  "type": "gateway.v1.PaymentMessageReceived",
+  "type": "gateway.v1.IncomingTransferReceived",
   "source": "gateway",
   "time": "2026-12-24T09:12:31.204518Z",
   "trace": "0af7651916cd43dd8448eb211c80319c",
@@ -334,7 +334,7 @@ environments:
 - **`trust`** is the file with the root certificate of the environment, relative to `kontor.yaml`. The command trusts no other certificate, also not the ones of the operating system.
 - **`oidc`** declares the providers. The command reads the name, the type and the issuer of each one, and the services use the other keys.
 
-The command ignores the keys that it does not need, because the rest of the format is still open. It checks the ones that it reads before it opens a connection, and an error names the environment and the key. The name of an environment consists of small letters, digits and single hyphens, because the file of a login has this name.
+The command ignores the keys that it does not need, because `kontor deploy` uses the rest of the format, which the first version describes. It checks the ones that it reads before it opens a connection, and an error names the environment and the key. The name of an environment consists of small letters, digits and single hyphens, because the file of a login has this name.
 
 The command verifies a service by its name, as another service does. It offers SecP384r1MLKEM1024 alone on every connection, and it is built with the two TLS settings of a service, so it refuses the excluded curves in a certificate as well. The connection to the provider goes to the host of the issuer.
 
@@ -473,9 +473,9 @@ The package is tested in two ways, as the earlier packages are.
 
 The first group of tests needs no environment. It uses the stand-ins for Vault and the pooler that the tests of `inbox` use, and a stand-in for the provider from the package `oidc/oidctest`, which signs tokens and proofs for the tests of `oidc` as well. The tests cover each row of the table in the section "The answers", each action with its audit record, the approval by the same person and by one of another provider, a proof for another tenant or event, each limit of the listener, the lists with several pages, an event with classified fields, one that cannot be decoded and a key with invalid characters. They also cover the stop, a client that leaves during an action, the log lines without a reason and the metric. The tests of the command use a stand-in for the provider and one for the interface, which verifies every request with the package `oidc`. They cover the time limit of a login, a wrong state and a wrong issuer, the rights of the file, an expired token, a new nonce, a list of places of which one fails, a broken connection, an approval without a confirmation, and control characters in a reason.
 
-The second group runs the command `kontor` itself in the local environment, against the role `admin` of the generated program of `incoming-payments` and through the entry point. The program of the folder `deploy/login/` creates the persons, starts the command and fills in the login page at the address that the command prints. It runs in a container on the network of the developer's machine, so it reaches the cluster through the port of the entry point alone. The container has the line for Keycloak in its own `/etc/hosts`, and the test changes nothing on the machine.
+The second group runs the command `kontor` itself in the local environment, against the role `admin` of the generated program of `incoming-payments` and through the entry point. The program of the folder `reference/check/login/` creates the persons, starts the command and fills in the login page at the address that the command prints. It runs in a container on the network of the developer's machine, so it reaches the cluster through the port of the entry point alone. The container has the line for Keycloak in its own `/etc/hosts`, and the test changes nothing on the machine.
 
-The generated program runs with the business functions of the folder `deploy/service/logic/`, and two keys are held. The first event of one key breaks a rule of its contract, so it can only be discarded. The first event of the other key concerns a payment that has not arrived, and its business function fails. The job `check-runtime-admin-publish` then publishes the payment as the service `gateway`, which repairs the cause, and the key can be released.
+The generated program runs with the business functions of the folder `reference/check/service/logic/`, and two keys are held. The first event of one key breaks a rule of its contract, so it can only be discarded. The first event of the other key concerns a payment that has not arrived, and its business function fails. The job `check-runtime-admin-publish` then publishes the payment as the service `gateway`, which repairs the cause, and the key can be released.
 
 The job `check-runtime-admin` reads the results inside the cluster, because a person has no access to the database and to the telemetry. `check.sh` starts the program `login` when this job has found the late payment. The package is complete when the program and the job show eight things, and the local environment shows all of them.
 

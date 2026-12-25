@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package cardlimits.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "kontor/v1/options.proto";
+
+message CardRegistered {
+  option (kontor.v1.key) = "card_id";
+
+  string card_id = 1 [(buf.validate.field).string.uuid = true];
+  string holder_name = 2 [
+    (kontor.v1.data_class) = DATA_CLASS_PERSONAL,
+    (buf.validate.field).string.min_len = 1
+  ];
+  google.protobuf.Timestamp registered_at = 3 [(buf.validate.field).required = true];
+}
+
+message CardFrozen {
+  option (kontor.v1.key) = "card_id";
+
+  string card_id = 1 [(buf.validate.field).string.uuid = true];
+}

@@ -4,29 +4,24 @@ import (
 	"context"
 	"sync"
 
-	"github.com/twmb/franz-go/pkg/kgo"
+	"kontor/runtime/internal/broker"
 )
 
 // A partition reads ahead of its events up to this size.
 const readAhead = 1 << 20
 
-type place struct {
-	topic  string
-	number int32
-}
-
 // partition holds the records of a partition that wait for their turn. One
 // goroutine handles them one after the other, so a slow event delays its own
 // partition alone.
 type partition struct {
-	place
-	client  *kgo.Client
+	broker.Place
+	client  broker.Consumer
 	cancel  context.CancelFunc
 	done    chan struct{}
 	arrived chan struct{}
 
 	mu     sync.Mutex
-	queue  []*kgo.Record
+	queue  []*broker.Record
 	size   int
 	paused bool
 	// next is the offset after the last finished record, and end the one
@@ -34,7 +29,7 @@ type partition struct {
 	next, end int64
 }
 
-func sizeOf(record *kgo.Record) int {
+func sizeOf(record *broker.Record) int {
 	size := len(record.Key) + len(record.Value)
 	for _, header := range record.Headers {
 		size += len(header.Key) + len(header.Value)
@@ -42,22 +37,20 @@ func sizeOf(record *kgo.Record) int {
 	return size
 }
 
-// add appends records that the client has read. The client stops reading
+// add appends a record that the client has read. The client stops reading
 // the partition while too many of them wait.
-func (p *partition) add(records []*kgo.Record, end int64) {
+func (p *partition) add(record *broker.Record, end int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.end == 0 {
-		p.next = records[0].Offset
+		p.next = record.Offset
 	}
 	p.end = end
-	p.queue = append(p.queue, records...)
-	for _, record := range records {
-		p.size += sizeOf(record)
-	}
+	p.queue = append(p.queue, record)
+	p.size += sizeOf(record)
 	if p.size >= readAhead && !p.paused {
 		p.paused = true
-		p.client.PauseFetchPartitions(map[string][]int32{p.topic: {p.number}})
+		p.client.Pause(p.Place)
 	}
 	select {
 	case p.arrived <- struct{}{}:
@@ -65,7 +58,7 @@ func (p *partition) add(records []*kgo.Record, end int64) {
 	}
 }
 
-func (p *partition) first() *kgo.Record {
+func (p *partition) first() *broker.Record {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.queue) == 0 {
@@ -76,8 +69,8 @@ func (p *partition) first() *kgo.Record {
 
 // finish removes the first record. The client confirms it to the broker
 // with its next confirmation.
-func (p *partition) finish(record *kgo.Record) {
-	p.client.MarkCommitRecords(record)
+func (p *partition) finish(record *broker.Record) {
+	p.client.Finish(record)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.queue[0] = nil
@@ -86,7 +79,7 @@ func (p *partition) finish(record *kgo.Record) {
 	p.next = record.Offset + 1
 	if p.paused && p.size < readAhead/2 {
 		p.paused = false
-		p.client.ResumeFetchPartitions(map[string][]int32{p.topic: {p.number}})
+		p.client.Resume(p.Place)
 	}
 }
 
@@ -100,7 +93,7 @@ func (p *partition) waiting() int64 {
 
 // run handles the records until ctx ends. handle returns false when it gave
 // a record up because ctx has ended.
-func (p *partition) run(ctx context.Context, handle func(context.Context, *kgo.Record) bool) {
+func (p *partition) run(ctx context.Context, handle func(context.Context, *broker.Record) bool) {
 	for ctx.Err() == nil {
 		record := p.first()
 		if record == nil {

@@ -9,7 +9,6 @@ import (
 	"math/rand/v2"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/twmb/franz-go/pkg/kerr"
 	"go.opentelemetry.io/otel/trace"
 
 	"kontor/runtime"
@@ -33,9 +32,6 @@ func Unsampled(ctx context.Context) context.Context {
 func Cause(err error) string {
 	if answer, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return answer.Code
-	}
-	if answer, ok := errors.AsType[*kerr.Error](err); ok {
-		return answer.Message
 	}
 	if down, ok := errors.AsType[*runtime.Unavailable](err); ok {
 		return down.Error()

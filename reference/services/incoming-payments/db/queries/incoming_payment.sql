@@ -1,10 +1,9 @@
 -- name: UpsertPayment :exec
 insert into incoming_payment (
   id, received_at, status_changed_at, settlement_date, overdue, status, rejection_reason,
-  transaction_id, end_to_end_id, amount, currency,
-  debtor_name, debtor_account, creditor_name, creditor_account, remittance_info
+  network, amount, transfer
 ) values (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
 on conflict (tenant_id, id) do update set
   status_changed_at = excluded.status_changed_at,
@@ -14,8 +13,7 @@ on conflict (tenant_id, id) do update set
 
 -- name: GetPayment :one
 select id, received_at, status_changed_at, settlement_date, overdue, status, rejection_reason,
-  transaction_id, end_to_end_id, amount, currency,
-  debtor_name, debtor_account, creditor_name, creditor_account, remittance_info
+  network, amount, transfer
 from incoming_payment
 where id = $1;
 

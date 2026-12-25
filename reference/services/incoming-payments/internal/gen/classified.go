@@ -22,100 +22,16 @@ func (v IncomingPaymentAmount) String() string               { return "[financia
 func (v IncomingPaymentAmount) GoString() string             { return v.String() }
 func (v IncomingPaymentAmount) MarshalJSON() ([]byte, error) { return []byte(`"[financial]"`), nil }
 
-// IncomingPaymentCreditorAccount is the content of the classified column
-// incoming_payment.creditor_account.
-type IncomingPaymentCreditorAccount string
+// IncomingPaymentTransfer is the content of the classified column
+// incoming_payment.transfer.
+type IncomingPaymentTransfer string
 
-func (v IncomingPaymentCreditorAccount) Classified() (fieldcrypt.Column, string) {
-	return fieldcrypt.Column{Table: "incoming_payment", Name: "creditor_account", Class: "personal"}, string(v)
+func (v IncomingPaymentTransfer) Classified() (fieldcrypt.Column, string) {
+	return fieldcrypt.Column{Table: "incoming_payment", Name: "transfer", Class: "personal"}, string(v)
 }
-func (v *IncomingPaymentCreditorAccount) SetClassified(s string) {
-	*v = IncomingPaymentCreditorAccount(s)
-}
-func (v IncomingPaymentCreditorAccount) Value() (driver.Value, error) {
-	return nil, fieldcrypt.ErrPlain
-}
-func (v *IncomingPaymentCreditorAccount) Scan(any) error  { return fieldcrypt.ErrPlain }
-func (v IncomingPaymentCreditorAccount) String() string   { return "[personal]" }
-func (v IncomingPaymentCreditorAccount) GoString() string { return v.String() }
-func (v IncomingPaymentCreditorAccount) MarshalJSON() ([]byte, error) {
-	return []byte(`"[personal]"`), nil
-}
-
-// IncomingPaymentCreditorName is the content of the classified column
-// incoming_payment.creditor_name.
-type IncomingPaymentCreditorName string
-
-func (v IncomingPaymentCreditorName) Classified() (fieldcrypt.Column, string) {
-	return fieldcrypt.Column{Table: "incoming_payment", Name: "creditor_name", Class: "personal"}, string(v)
-}
-func (v *IncomingPaymentCreditorName) SetClassified(s string)      { *v = IncomingPaymentCreditorName(s) }
-func (v IncomingPaymentCreditorName) Value() (driver.Value, error) { return nil, fieldcrypt.ErrPlain }
-func (v *IncomingPaymentCreditorName) Scan(any) error              { return fieldcrypt.ErrPlain }
-func (v IncomingPaymentCreditorName) String() string               { return "[personal]" }
-func (v IncomingPaymentCreditorName) GoString() string             { return v.String() }
-func (v IncomingPaymentCreditorName) MarshalJSON() ([]byte, error) {
-	return []byte(`"[personal]"`), nil
-}
-
-// IncomingPaymentDebtorAccount is the content of the classified column
-// incoming_payment.debtor_account.
-type IncomingPaymentDebtorAccount string
-
-func (v IncomingPaymentDebtorAccount) Classified() (fieldcrypt.Column, string) {
-	return fieldcrypt.Column{Table: "incoming_payment", Name: "debtor_account", Class: "personal"}, string(v)
-}
-func (v *IncomingPaymentDebtorAccount) SetClassified(s string)      { *v = IncomingPaymentDebtorAccount(s) }
-func (v IncomingPaymentDebtorAccount) Value() (driver.Value, error) { return nil, fieldcrypt.ErrPlain }
-func (v *IncomingPaymentDebtorAccount) Scan(any) error              { return fieldcrypt.ErrPlain }
-func (v IncomingPaymentDebtorAccount) String() string               { return "[personal]" }
-func (v IncomingPaymentDebtorAccount) GoString() string             { return v.String() }
-func (v IncomingPaymentDebtorAccount) MarshalJSON() ([]byte, error) {
-	return []byte(`"[personal]"`), nil
-}
-
-// IncomingPaymentDebtorName is the content of the classified column
-// incoming_payment.debtor_name.
-type IncomingPaymentDebtorName string
-
-func (v IncomingPaymentDebtorName) Classified() (fieldcrypt.Column, string) {
-	return fieldcrypt.Column{Table: "incoming_payment", Name: "debtor_name", Class: "personal"}, string(v)
-}
-func (v *IncomingPaymentDebtorName) SetClassified(s string)      { *v = IncomingPaymentDebtorName(s) }
-func (v IncomingPaymentDebtorName) Value() (driver.Value, error) { return nil, fieldcrypt.ErrPlain }
-func (v *IncomingPaymentDebtorName) Scan(any) error              { return fieldcrypt.ErrPlain }
-func (v IncomingPaymentDebtorName) String() string               { return "[personal]" }
-func (v IncomingPaymentDebtorName) GoString() string             { return v.String() }
-func (v IncomingPaymentDebtorName) MarshalJSON() ([]byte, error) { return []byte(`"[personal]"`), nil }
-
-// IncomingPaymentEndToEndID is the content of the classified column
-// incoming_payment.end_to_end_id.
-type IncomingPaymentEndToEndID string
-
-func (v IncomingPaymentEndToEndID) Classified() (fieldcrypt.Column, string) {
-	return fieldcrypt.Column{Table: "incoming_payment", Name: "end_to_end_id", Class: "personal"}, string(v)
-}
-func (v *IncomingPaymentEndToEndID) SetClassified(s string)      { *v = IncomingPaymentEndToEndID(s) }
-func (v IncomingPaymentEndToEndID) Value() (driver.Value, error) { return nil, fieldcrypt.ErrPlain }
-func (v *IncomingPaymentEndToEndID) Scan(any) error              { return fieldcrypt.ErrPlain }
-func (v IncomingPaymentEndToEndID) String() string               { return "[personal]" }
-func (v IncomingPaymentEndToEndID) GoString() string             { return v.String() }
-func (v IncomingPaymentEndToEndID) MarshalJSON() ([]byte, error) { return []byte(`"[personal]"`), nil }
-
-// IncomingPaymentRemittanceInfo is the content of the classified column
-// incoming_payment.remittance_info.
-type IncomingPaymentRemittanceInfo string
-
-func (v IncomingPaymentRemittanceInfo) Classified() (fieldcrypt.Column, string) {
-	return fieldcrypt.Column{Table: "incoming_payment", Name: "remittance_info", Class: "personal"}, string(v)
-}
-func (v *IncomingPaymentRemittanceInfo) SetClassified(s string) {
-	*v = IncomingPaymentRemittanceInfo(s)
-}
-func (v IncomingPaymentRemittanceInfo) Value() (driver.Value, error) { return nil, fieldcrypt.ErrPlain }
-func (v *IncomingPaymentRemittanceInfo) Scan(any) error              { return fieldcrypt.ErrPlain }
-func (v IncomingPaymentRemittanceInfo) String() string               { return "[personal]" }
-func (v IncomingPaymentRemittanceInfo) GoString() string             { return v.String() }
-func (v IncomingPaymentRemittanceInfo) MarshalJSON() ([]byte, error) {
-	return []byte(`"[personal]"`), nil
-}
+func (v *IncomingPaymentTransfer) SetClassified(s string)      { *v = IncomingPaymentTransfer(s) }
+func (v IncomingPaymentTransfer) Value() (driver.Value, error) { return nil, fieldcrypt.ErrPlain }
+func (v *IncomingPaymentTransfer) Scan(any) error              { return fieldcrypt.ErrPlain }
+func (v IncomingPaymentTransfer) String() string               { return "[personal]" }
+func (v IncomingPaymentTransfer) GoString() string             { return v.String() }
+func (v IncomingPaymentTransfer) MarshalJSON() ([]byte, error) { return []byte(`"[personal]"`), nil }

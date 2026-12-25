@@ -7,9 +7,7 @@ package outbox
 import (
 	"bytes"
 	"context"
-	"crypto/elliptic"
-	"crypto/tls"
-	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -20,10 +18,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/twmb/franz-go/pkg/kerr"
-	"github.com/twmb/franz-go/pkg/kfake"
-	"github.com/twmb/franz-go/pkg/kgo"
-	"github.com/twmb/franz-go/pkg/kmsg"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
@@ -38,11 +32,12 @@ import (
 	"kontor/runtime/db/dbtest"
 	"kontor/runtime/identity"
 	"kontor/runtime/identity/identitytest"
+	"kontor/runtime/internal/broker"
+	"kontor/runtime/internal/broker/brokertest"
 )
 
 const (
 	topic  = "incomingpayments.v1"
-	seed   = "localhost:9093"
 	stored = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 )
 
@@ -77,9 +72,8 @@ func environmentJSON(vault string) string {
 	return fmt.Sprintf(`{
 		"vault": {"address": %q},
 		"crypto": {"key_exchange": ["SecP384r1MLKEM1024"], "service_certificate": "ECDSA-P384"},
-		"database": {"poolers": {"incoming_payments": "127.0.0.1:5432"}},
-		"broker": {"bootstrap": %q}
-	}`, vault, seed)
+		"database": {"poolers": {"incoming_payments": "127.0.0.1:5432"}}
+	}`, vault)
 }
 
 // table is the outbox table of the stand-in for the pooler.
@@ -132,14 +126,13 @@ func (t *table) script(s dbtest.Statement) dbtest.Answer {
 type fixture struct {
 	standin *dbtest.Pooler
 	table   *table
-	cluster *kfake.Cluster
+	broker  *brokertest.Broker
 	pool    *db.Pool
 	open    func(ctx context.Context, topics ...string) (*Relay, error)
 }
 
 // simulated runs test on the simulated clock, with a pool that reaches a
-// stand-in for the pooler and with a broker of kfake on a network inside
-// the test. The identity starts outside of the bubble, as in the tests of
+// stand-in for the pooler and with a simulated broker. The identity starts outside of the bubble, as in the tests of
 // the package db.
 func simulated(t *testing.T, test func(t *testing.T, f fixture)) {
 	t.Helper()
@@ -166,32 +159,11 @@ func simulated(t *testing.T, test func(t *testing.T, f fixture)) {
 		}
 		defer pool.Close()
 
-		var network kfake.VirtualNetwork
-		cluster, err := kfake.NewCluster(
-			kfake.NumBrokers(1),
-			kfake.Ports(9093),
-			kfake.ListenFn(network.Listen),
-			kfake.SeedTopics(4, topic),
-			kfake.TLS(&tls.Config{
-				// The listener gets a certificate at each handshake, so
-				// that one is valid at every time of the simulated clock.
-				GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-					return vault.Authority.Certificate(&x509.Certificate{DNSNames: []string{"localhost"}}, elliptic.P384()), nil
-				},
-				MinVersion:       tls.VersionTLS13,
-				CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
-				ClientAuth:       tls.RequireAndVerifyClientCert,
-				ClientCAs:        vault.Authority.Roots(),
-				Time:             func() time.Time { return issued },
-			}),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer cluster.Close()
+		simulated := brokertest.New()
+		simulated.CreateTopic(topic, 4)
 
-		test(t, fixture{standin, outbox, cluster, pool, func(ctx context.Context, topics ...string) (*Relay, error) {
-			return open(ctx, id, pool, Config{Topics: topics, EnvironmentFile: files.Environment}, network.DialContext)
+		test(t, fixture{standin, outbox, simulated, pool, func(ctx context.Context, topics ...string) (*Relay, error) {
+			return open(ctx, simulated, pool, topics)
 		}})
 	})
 }
@@ -227,23 +199,9 @@ func run(t *testing.T, relay *Relay, stop time.Duration) {
 }
 
 // received returns the records of the topic in the order of each partition.
-func received(t *testing.T, relay *Relay, count int) []*kgo.Record {
+func received(t *testing.T, f fixture, count int) []*broker.Record {
 	t.Helper()
-	consumer, err := kgo.NewClient(kgo.SeedBrokers(seed), kgo.Dialer(relay.dial), kgo.ConsumeTopics(topic))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer consumer.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	var records []*kgo.Record
-	for len(records) < count && ctx.Err() == nil {
-		records = append(records, consumer.PollFetches(ctx).Records()...)
-	}
-	// A further record would arrive within the wait of a fetch.
-	wait, cancel := context.WithTimeout(t.Context(), 6*time.Second)
-	defer cancel()
-	records = append(records, consumer.PollFetches(wait).Records()...)
+	records := f.broker.Records(topic)
 	if len(records) != count {
 		t.Fatalf("the broker holds %d records, want %d", len(records), count)
 	}
@@ -330,7 +288,7 @@ func TestPoll(t *testing.T) {
 		run(t, relay, pollWait/2)
 		expect(t, f.standin, poll()...)
 
-		records := received(t, relay, 4)
+		records := received(t, f, 4)
 		partitions := map[string]int32{}
 		var payments []string
 		for _, record := range records {
@@ -389,8 +347,7 @@ func TestFailedBatch(t *testing.T) {
 		f.table.add("bank-a", "payment-1", "received", "")
 		f.table.add("bank-a", "payment-1", "screened", "")
 		f.table.reads = nil
-		fault := f.cluster.Fault(kfake.Fault{Keys: []kmsg.Key{kmsg.Produce}, Err: kerr.TopicAuthorizationFailed, Count: -1})
-		first := relay.client
+		f.broker.Refuse(errors.New("Broker: Topic authorization failed"))
 		begin := time.Now()
 		run(t, relay, 40*time.Second)
 		var waits []time.Duration
@@ -405,14 +362,14 @@ func TestFailedBatch(t *testing.T) {
 			!slices.Equal(sent[len(sent)-2:], []string{looked, "rollback"}) {
 			t.Errorf("the pooler received %v, want no delete and a rollback", sent)
 		}
-		if relay.client == first {
-			t.Error("the relay kept its client after a failed batch")
+		if producers, _ := f.broker.Created(); producers != 1+len(waits) {
+			t.Errorf("the relay created %d producers, want one more after each failed batch", producers)
 		}
-		if want := `"msg":"batch failed","cause":"TOPIC_AUTHORIZATION_FAILED","retry_in":1000000000`; !strings.Contains(lines.String(), want) {
+		if want := `"msg":"batch failed","cause":"Broker: Topic authorization failed","retry_in":1000000000`; !strings.Contains(lines.String(), want) {
 			t.Errorf("log lines\n%swant the one of the failed batch", &lines)
 		}
 
-		fault.Remove()
+		f.broker.Refuse(nil)
 		begin = time.Now()
 		f.table.reads = nil
 		run(t, relay, pollWait+pollWait/2)
@@ -422,7 +379,7 @@ func TestFailedBatch(t *testing.T) {
 		if len(f.table.rows) != 0 {
 			t.Errorf("%d rows are left in the outbox", len(f.table.rows))
 		}
-		records := received(t, relay, 2)
+		records := received(t, f, 2)
 		if string(records[0].Value) != "received" || string(records[1].Value) != "screened" {
 			t.Errorf("the broker holds %s and %s", records[0].Value, records[1].Value)
 		}
@@ -435,9 +392,7 @@ func TestFailedBatch(t *testing.T) {
 func TestUnacknowledged(t *testing.T) {
 	bubble(t, func(t *testing.T, f fixture, relay *Relay) {
 		f.table.add("bank-a", "payment-1", "received", "")
-		f.cluster.ControlKey(int16(kmsg.Produce), func(kmsg.Request) (kmsg.Response, error, bool) {
-			return nil, nil, true
-		})
+		f.broker.Silence(true)
 		begin := time.Now()
 		run(t, relay, time.Second)
 		if took := time.Since(begin); took.Round(time.Second) != ackLimit {
@@ -447,11 +402,12 @@ func TestUnacknowledged(t *testing.T) {
 			t.Errorf("the pooler received %v, want one poll that is rolled back", sent)
 		}
 
+		f.broker.Silence(false)
 		run(t, relay, pollWait/2)
 		if len(f.table.rows) != 0 {
 			t.Errorf("%d rows are left in the outbox", len(f.table.rows))
 		}
-		received(t, relay, 1)
+		received(t, f, 1)
 	})
 }
 
@@ -466,27 +422,26 @@ func TestDatabaseFailure(t *testing.T) {
 		f.table.set(func(t *table) { t.fail = nil })
 		run(t, relay, pollWait/2)
 		// The first attempt published the record, and its delete failed.
-		received(t, relay, 2)
+		received(t, f, 2)
 	})
 }
 
 func TestClientAge(t *testing.T) {
 	bubble(t, func(t *testing.T, f fixture, relay *Relay) {
-		if age := time.Until(relay.expires); age < clientAge || age >= clientAge+clientAgeSpread {
+		if age := time.Until(relay.expires); age < broker.ClientAge || age >= broker.ClientAge+broker.ClientAgeSpread {
 			t.Errorf("the client is replaced after %s", age)
 		}
-		first := relay.client
 		run(t, relay, pollWait/2)
-		if relay.client != first {
+		if producers, _ := f.broker.Created(); producers != 1 {
 			t.Error("the relay replaced its client before the age")
 		}
-		time.Sleep(clientAge + clientAgeSpread)
+		time.Sleep(broker.ClientAge + broker.ClientAgeSpread)
 		f.table.add("bank-a", "payment-1", "received", "")
 		run(t, relay, pollWait/2)
-		if relay.client == first {
+		if producers, _ := f.broker.Created(); producers != 2 {
 			t.Error("the relay kept its client after the age")
 		}
-		received(t, relay, 1)
+		received(t, f, 1)
 	})
 }
 
@@ -495,9 +450,7 @@ func TestOpen(t *testing.T) {
 		begin := time.Now()
 		go func() {
 			time.Sleep(90 * time.Second)
-			if err := f.cluster.CreateTopic("booking.v1", 1, nil); err != nil {
-				t.Error(err)
-			}
+			f.broker.CreateTopic("booking.v1", 1)
 		}()
 		relay, err := f.open(t.Context(), topic, "booking.v1")
 		if err != nil {
@@ -556,7 +509,7 @@ func TestTelemetry(t *testing.T) {
 		f.table.set(func(t *table) { t.fail = nil })
 		run(t, relay, pollWait+pollWait/2)
 
-		records := received(t, relay, 4)
+		records := received(t, f, 4)
 		headers := map[string]bool{}
 		for _, record := range records {
 			headers[string(record.Headers[len(record.Headers)-1].Value)] = true

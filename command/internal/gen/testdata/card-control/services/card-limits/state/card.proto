@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package cardlimits.state;
+
+message Card {
+  string card_id = 1;
+  string holder_name = 2;
+  bool frozen = 3;
+}

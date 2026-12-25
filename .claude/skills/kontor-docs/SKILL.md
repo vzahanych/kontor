@@ -11,6 +11,8 @@ Kontor's design is recorded in `docs/` at the repository root, and those documen
 
 Documents are named `NN-title.md` and numbered in reading order. `docs/00-goals-and-architecture.md` is the founding description, which holds the goals, the principles, the architecture, the components, the cryptography rules and the list of open decisions.
 
+The documents of the sample product, such as the payment gateway, lie in `reference/docs/`. They describe a system that is built with Kontor and not the framework, so nothing about a product belongs in `docs/`.
+
 List the documents, then the sections of the one you need, and read only those sections:
 
 ```bash

@@ -5,25 +5,25 @@ package gateway.v1;
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "kontor/v1/options.proto";
-import "payment/v1/payment.proto";
+import "transfer/v1/transfer.proto";
 
-// PaymentMessageReceived is published when a payment arrived from another
-// bank. The gateway creates the payment_id, by which every service then names
-// the payment.
-message PaymentMessageReceived {
-  option (kontor.v1.key) = "payment_id";
+// IncomingTransferReceived is published when a transfer to a customer has
+// arrived and its network can no longer take it back. The gateway creates the
+// transfer_id, which incoming-payments and the services behind it use as the
+// payment_id.
+message IncomingTransferReceived {
+  option (kontor.v1.key) = "transfer_id";
 
-  string payment_id = 1 [(buf.validate.field).string.uuid = true];
-  payment.v1.Payment payment = 2 [(buf.validate.field).required = true];
+  string transfer_id = 1 [(buf.validate.field).string.uuid = true];
+  transfer.v1.IncomingTransfer transfer = 2 [(buf.validate.field).required = true];
   google.protobuf.Timestamp received_at = 3 [(buf.validate.field).required = true];
 }
 
-// ReturnMessageSent is published when the money of a payment was sent back to
-// the bank of the debtor.
+// ReturnMessageSent is published when the money of a transfer was sent back.
 message ReturnMessageSent {
-  option (kontor.v1.key) = "payment_id";
+  option (kontor.v1.key) = "transfer_id";
 
-  string payment_id = 1 [(buf.validate.field).string.uuid = true];
+  string transfer_id = 1 [(buf.validate.field).string.uuid = true];
   // The identifier of the return message.
   string return_id = 2 [(buf.validate.field).string = {
     min_len: 1

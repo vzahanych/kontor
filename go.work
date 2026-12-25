@@ -2,21 +2,21 @@ go 1.27.5
 
 use (
 	./command
-	./deploy/audit
-	./deploy/db
-	./deploy/events
-	./deploy/eventstore
-	./deploy/fieldcrypt
-	./deploy/identity
-	./deploy/inbox
-	./deploy/jobs
 	./deploy/kex
-	./deploy/login
-	./deploy/oidc
-	./deploy/outbox
-	./deploy/report
-	./deploy/service
-	./deploy/telemetry
 	./reference
+	./reference/check/audit
+	./reference/check/db
+	./reference/check/events
+	./reference/check/eventstore
+	./reference/check/fieldcrypt
+	./reference/check/identity
+	./reference/check/inbox
+	./reference/check/jobs
+	./reference/check/login
+	./reference/check/oidc
+	./reference/check/outbox
+	./reference/check/report
+	./reference/check/service
+	./reference/check/telemetry
 	./runtime
 )
