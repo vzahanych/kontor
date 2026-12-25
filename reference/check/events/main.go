@@ -40,6 +40,7 @@ const (
 	publisher = "gateway"
 	database  = "incoming_payments"
 	topic     = "gateway.v1"
+	schema    = "kontor:check"
 	tenant    = "bank-a"
 	size      = 6
 
@@ -64,7 +65,7 @@ func must(err error) {
 func record(partition int, key string, event proto.Message) *kafka.Message {
 	ids := make([]byte, 24)
 	rand.Read(ids)
-	r, err := publish.Record(events.Publisher{Service: publisher, Topic: topic}, tenant, key, fmt.Sprintf("00-%x-%x-01", ids[:16], ids[16:]), event)
+	r, err := publish.Record(events.Publisher{Service: publisher, Topic: topic, Schema: schema}, tenant, key, fmt.Sprintf("00-%x-%x-01", ids[:16], ids[16:]), event)
 	must(err)
 	r.TopicPartition.Partition = int32(partition)
 	return r

@@ -27,6 +27,8 @@ type Project struct {
 	States *descriptorpb.FileDescriptorSet
 	// ContractFiles are the names of the files of proto, relative to it.
 	ContractFiles []string
+	// Schemas holds the name of the version of each file of Contracts.
+	Schemas map[string]string
 	// Services are in the order of their names.
 	Services []*Service
 }
@@ -68,7 +70,11 @@ func Load(root string) (*Project, error) {
 	if err := check(services, files, contracts, states); err != nil {
 		return nil, err
 	}
-	return &Project{Root: root, Module: module, Contracts: contracts.set, States: states.set, ContractFiles: files, Services: services}, nil
+	versions, err := schemas(protoRoot, files, contracts.set)
+	if err != nil {
+		return nil, err
+	}
+	return &Project{Root: root, Module: module, Contracts: contracts.set, States: states.set, ContractFiles: files, Schemas: versions, Services: services}, nil
 }
 
 func modulePath(root string) (string, error) {

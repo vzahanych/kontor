@@ -2,7 +2,7 @@
 
 The schema registry holds every version of every contract that an environment has run. Kontor uses it to refuse a contract change that a running consumer or a stored event could not survive, and to prove years later under which contract an event was written.
 
-This document describes how contracts are versioned, which changes are allowed, what the registry stores and how it is run. It extends the section "Publishing an event" of `01-first-framework-version.md`. The registry itself runs in the local environment, and nothing else of this document is built. The statements about its behaviour were observed in December 2026 with Apicurio Registry 3.4.1, Apache Kafka 4.4.0 in KRaft mode and buf 1.71.0, in containers that were removed afterwards, and the section "What was tested" lists them.
+This document describes how contracts are versioned, which changes are allowed, what the registry stores and how it is run. It extends the section "Publishing an event" of `01-first-framework-version.md`. The registry itself runs in the local environment, and every event carries the version of its contract. Nothing else of this document is built. The statements about its behaviour were observed in December 2026 with Apicurio Registry 3.4.1, Apache Kafka 4.4.0 in KRaft mode and buf 1.71.0, in containers that were removed afterwards, and the section "What was tested" lists them.
 
 ## Task
 
@@ -229,18 +229,18 @@ The solution does not cover three cases.
 
 ## What has to be built
 
-The parts belong to step 5 of the order of implementation, except for the first two.
+The first two parts are built. The others belong to step 5 of the order of implementation.
 
-| Part | Change |
-| --- | --- |
-| `events`, `eventstore` and the generated code | The header `ce_dataschema`, which `Build` writes and `ReadEnvelope` demands |
-| The generator for contracts | The digest of each contract as a constant |
-| `proto/kontor/v1/options.proto` | The option `replaced_by` |
-| `kontor check` | `buf breaking` against the main branch, and the rules of Kontor |
-| `kontor deploy` | The keys `product` and `registry` of `kontor.yaml`, and the six steps of the section "The two checks" |
-| The chart `platform` | NGINX, the JDK, the three topics, the job that sets the rules, the export and a disruption budget |
+| Part | Change | State |
+| --- | --- | --- |
+| `events` and the generated code | The header `ce_dataschema`, which `Build` writes and `ReadEnvelope` demands | Built |
+| The generator for contracts | The version of each contract with events as a constant | Built |
+| `proto/kontor/v1/options.proto` | The option `replaced_by` | Missing |
+| `kontor check` | `buf breaking` against the main branch, and the rules of Kontor | Missing |
+| `kontor deploy` | The keys `product` and `registry` of `kontor.yaml`, and the six steps of the section "The two checks" | Missing |
+| The chart `platform` | NGINX, the JDK, the three topics, the job that sets the rules, the export and a disruption budget | Missing |
 
-The header is added first. No environment holds events that have to be kept yet, so it can be a required header from the beginning.
+The header came first, because no environment holds events that have to be kept yet. It is therefore required from the beginning.
 
 ## What was tested
 

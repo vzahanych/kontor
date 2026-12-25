@@ -28,6 +28,7 @@ const (
 	typeHeader        = "ce_type"
 	timeHeader        = "ce_time"
 	tenantHeader      = "ce_tenant"
+	schemaHeader      = "ce_dataschema"
 	contentTypeHeader = "content-type"
 
 	specVersion = "1.0"
@@ -49,13 +50,18 @@ type Envelope struct {
 	Type   string
 	Tenant string
 	Time   time.Time
+	// Schema names the version of the contract under which the event was
+	// written.
+	Schema string
 }
 
 // Publisher builds the records of the events of one contract file. Service
-// is the name of the service that publishes them.
+// is the name of the service that publishes them, and Schema names the version
+// of the file.
 type Publisher struct {
 	Service string
 	Topic   string
+	Schema  string
 }
 
 // Build returns the record of an event with a new identifier. The tenant of
@@ -83,6 +89,7 @@ func (p Publisher) Build(tx db.Tx, key string, event proto.Message) (outbox.Mess
 			{Name: typeHeader, Value: []byte(name)},
 			{Name: timeHeader, Value: []byte(time.Now().UTC().Format(time.RFC3339Nano))},
 			{Name: tenantHeader, Value: []byte(tx.Tenant())},
+			{Name: schemaHeader, Value: []byte(p.Schema)},
 			{Name: contentTypeHeader, Value: []byte(contentType)},
 		},
 		Payload: payload,
@@ -123,7 +130,7 @@ func ReadEnvelope(headers []outbox.Header) (Envelope, error) {
 		}
 		values[header.Name] = string(header.Value)
 	}
-	for _, name := range []string{specVersionHeader, idHeader, sourceHeader, typeHeader, timeHeader, tenantHeader, contentTypeHeader} {
+	for _, name := range []string{specVersionHeader, idHeader, sourceHeader, typeHeader, timeHeader, tenantHeader, schemaHeader, contentTypeHeader} {
 		if value := values[name]; value == "" || len(value) > longestValue || !text(value) {
 			return Envelope{}, fmt.Errorf("events: the header %s is missing or is no text of at most %d bytes", name, longestValue)
 		}
@@ -141,6 +148,7 @@ func ReadEnvelope(headers []outbox.Header) (Envelope, error) {
 		Type:   values[typeHeader],
 		Tenant: values[tenantHeader],
 		Time:   at,
+		Schema: values[schemaHeader],
 	}, nil
 }
 

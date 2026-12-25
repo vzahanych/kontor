@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package kontor.v1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.FieldOptions {
+  // The data class of the content of a field. The field has the type string or
+  // bytes, because an event carries its content encrypted. The validation rules
+  // of the field apply to the content before encryption.
+  DataClass data_class = 51001;
+}
+
+extend google.protobuf.MessageOptions {
+  // The name of the field that holds the key of an event. Events with the same
+  // key are delivered in the order in which they were published.
+  string key = 51001;
+}
+
+// A manifest names a class by the last part of its name in lower case.
+enum DataClass {
+  DATA_CLASS_UNSPECIFIED = 0;
+  DATA_CLASS_PERSONAL = 1;
+  DATA_CLASS_FINANCIAL = 2;
+}

@@ -27,11 +27,14 @@ The envelope describes an event and follows the CloudEvents specification 1.0 in
 | `ce_type` | The full name of the Protocol Buffers message of the payload |
 | `ce_time` | The time at which the record was built, in UTC in the format of RFC 3339 |
 | `ce_tenant` | The tenant, as an extension attribute of Kontor |
+| `ce_dataschema` | The version of the contract under which the event was written, such as `kontor:gateway.v1.events/` and 32 hexadecimal digits |
 | `content-type` | `application/protobuf` |
 
-All seven headers are required. The key of the record is the identifier of the object, as `Record` of `eventstore` demands, so the envelope does not repeat it in the attribute `subject`. The header `traceparent` belongs to the relay of `outbox`, which writes the trace of the publish into it.
+All eight headers are required. The key of the record is the identifier of the object, as `Record` of `eventstore` demands, so the envelope does not repeat it in the attribute `subject`. The header `traceparent` belongs to the relay of `outbox`, which writes the trace of the publish into it.
 
 The tenant is the one of the transaction in which the event is built. `Tx` of `db` returns it with the method `Tenant`, so the caller cannot name another one, and the envelope and the row that stores the record have the same tenant.
+
+The version of the contract is a constant that `kontor gen` writes, and the generated code passes it to `Publisher`. The consumer demands the header and does not act on its value, because the compiled message decodes every compatible version. `19-schema-registry.md` describes how the version is computed and who reads it.
 
 The identifier is created once, when the record is built. The outbox stores it with the record, so a second publish of the same row carries the same identifier, and `inbox` recognises the repeat.
 
@@ -59,12 +62,14 @@ type Envelope struct {
 	Type   string
 	Tenant string
 	Time   time.Time
+	Schema string
 }
 
 // Publisher builds the records of the events of one contract file.
 type Publisher struct {
 	Service string
 	Topic   string
+	Schema  string
 }
 
 // Build returns the record of an event with a new identifier.
@@ -294,6 +299,7 @@ Nineteen decisions shape the package. The table states each choice, and the name
 | Format of the envelope | CloudEvents 1.0 in the binary mode of the Kafka binding, with the tenant as an extension | The envelope |
 | Identifier of an event | A UUID of version 7, created once when the record is built | The envelope |
 | Tenant of an event | Taken from the transaction and never from the caller | The envelope |
+| Version of the contract | A constant of the generated code, in a required header | The envelope |
 | Limits of the envelope | 255 bytes for each value and for the key, and valid text alone | Reading an envelope |
 | Refusal | An error type of the root package `runtime`, for events, RPCs and jobs | Interface |
 | Interceptors | Fixed steps of the consumer, without a list | Task |

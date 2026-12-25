@@ -28,6 +28,11 @@ func Go(name string) string {
 	return spelled.String()
 }
 
+// Schema returns the name of the constant with the version of a contract file.
+func Schema(file string) string {
+	return Go(strings.TrimSuffix(path.Base(file), ".proto")) + "Schema"
+}
+
 // Check reports every name that two files of a generated package gen declare,
 // or one file twice.
 func Check(files map[string][]byte) error {

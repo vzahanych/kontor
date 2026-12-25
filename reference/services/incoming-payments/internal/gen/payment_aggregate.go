@@ -100,7 +100,7 @@ func (o *PaymentObject) RecordIncomingPaymentOverdue(ctx context.Context, e *inc
 }
 
 func (o *PaymentObject) record(ctx context.Context, key string, e proto.Message) error {
-	if err := o.tx.record(ctx, o.object, "incomingpayments.v1", key, e); err != nil {
+	if err := o.tx.record(ctx, o.object, "incomingpayments.v1", incomingpaymentsv1.EventsSchema, key, e); err != nil {
 		return err
 	}
 	if err := o.apply(e); err != nil {

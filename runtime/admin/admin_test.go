@@ -57,7 +57,7 @@ const (
 
 var (
 	at         = time.Date(2026, 12, 24, 9, 12, 46, 310992000, time.UTC)
-	storedName = []string{"ce_specversion", "ce_id", "ce_source", "ce_type", "ce_time", "ce_tenant", "content-type", "traceparent"}
+	storedName = []string{"ce_specversion", "ce_id", "ce_source", "ce_type", "ce_time", "ce_tenant", "ce_dataschema", "content-type", "traceparent"}
 	discardID  = [16]byte{0x01, 0x98, 0xf1, 0xc0, 0x22, 0x22, 0x70, 0, 0x80, 0, 0, 0, 0, 0, 0, 1}
 )
 
@@ -70,7 +70,7 @@ func init() {
 
 func headers(kind string) [][]byte {
 	var values [][]byte
-	for _, value := range []string{"1.0", "event-1", "gateway", kind, "2026-12-24T10:12:31.5+01:00", "bank-a", "application/protobuf", "00-" + traceID + "-b7ad6b7169203331-01"} {
+	for _, value := range []string{"1.0", "event-1", "gateway", kind, "2026-12-24T10:12:31.5+01:00", "bank-a", "kontor:test.v1.events/1", "application/protobuf", "00-" + traceID + "-b7ad6b7169203331-01"} {
 		values = append(values, []byte(value))
 	}
 	return values

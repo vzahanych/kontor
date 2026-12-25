@@ -70,7 +70,7 @@ A generated file belongs either to the project or to one service. A service whos
 
 ```
 go.mod                                one Go module for the project
-gen/                                  regenerated: Go messages of all contracts
+gen/                                  regenerated: Go messages of all contracts and the versions of those with events
   incomingpayments/v1/
   payment/v1/
   transfer/v1/
@@ -124,6 +124,10 @@ The command finds the collisions in the generated Go files and not in the declar
 The contracts generator writes the Go messages of every file in `proto/`. It sets the Go package of each file itself, from the module path and the folder of the file, so a contract carries no Go option.
 
 Two imported files are not generated, because a published Go package exists for each and a second copy would register the same messages twice. `buf/validate/validate.proto` maps to the package of protovalidate, and `kontor/v1/options.proto` maps to the package `kontor/runtime/contract` of the runtime library, from which `fieldcrypt` reads the option `data_class`. The command contains both packages and compiles the contracts against their descriptors, so a project holds no copy of the two files. `go generate ./contract` in the folder `runtime/` writes the second package from `proto/kontor/v1/options.proto` with buf.
+
+The generator also writes the version of every contract that a service publishes. The file `gen/gateway/v1/events.schema.go` holds the constant `EventsSchema`, which begins with the name of the contract file, and the generated code writes its value into the header `ce_dataschema` of each event. `19-schema-registry.md` describes the digest that the version consists of.
+
+The digest needs the sources of the two imported files, which their Go packages do not contain. The command therefore holds a copy of both in `command/internal/project/imports/`. A test compares the copies with the messages that the command contains, and the copy of `kontor/v1/options.proto` with the original in `proto/`. A new release of protovalidate and a change of the options therefore need a new copy, which `buf export` writes, and they change the version of every contract.
 
 The generator writes no code for the validation rules. The library of protovalidate reads them from the descriptor of a message, and the generated code of the sections "Aggregates" and "Service" calls it at two places: before an event is encrypted and recorded, and after a consumed event is decrypted. An event that breaks a rule is an error and not a refusal. A consumed one is therefore held, and a corrected version of the publisher or of the consumer can handle it later. A field that the service cannot decrypt is left out of the validation, because its rules apply to the content. The request and the response of an RPC method are validated by `rpc` with the same library. The events that an object is loaded from are not validated, since an older version of the contract may have allowed them.
 
@@ -279,7 +283,7 @@ A record function takes six steps in a fixed order.
 
 1. It validates the event. The error names the field and the rule, and it does not contain the content.
 2. It encrypts the classified fields in a copy of the event, under the keys of the year that the loaded object names.
-3. It builds the record of the broker with `Build` of `events`, with the field of the option `key` as its key.
+3. It builds the record of the broker with `Build` of `events`, with the field of the option `key` as its key and the version of the contract.
 4. It calls `Record` of `eventstore`, which stores the event and adds it to the outbox. `Record` refuses a key that is not the identifier of the loaded object.
 5. It calls the apply function with the event as the business function passed it, whose fields are not encrypted.
 6. It calls the function that writes the read tables, with a transaction that encrypts classified columns under the keys of the same year.
@@ -403,7 +407,8 @@ The tests use the reference project, so no second set of declarations has to be 
 6. **The business files.** A test changes the business files of a copy of `reference/` and expects the files that the generator creates: none for a changed function and a renamed file, and one for a function that was removed or belongs to a new declaration. It also expects the error for a file without its function and the line for a function without its declaration.
 7. **The migrations in PostgreSQL.** The job of the migration certificate in the chart `check` applies the generated migrations with Flyway, twice, and expects that the second run succeeds and applies no migration. The programs that test the packages then work on these tables. The files `afterMigrate.sql` ran twice in a transaction of a trial, and the tables, policies, constraints and rights in the catalogue of PostgreSQL were the same afterwards.
 8. **The service.** A test adds four services to a copy of `reference/` and compiles what the command writes for them, because `incoming-payments` has almost every kind of declaration. One has RPC methods alone, one an aggregate and RPC methods, one consumed events and a call, and one jobs and calls to two services. The test also expects the callers in the list of the methods and no undeclared method in a client. The generated program of `incoming-payments` runs in the local environment with two replicas for each of the roles `api`, `consumer`, `jobs` and `admin` and one for `relay`. `check.sh` builds it with the business functions of the folder `reference/check/service/logic/`, which the option `-overlay` of the Go command puts in the place of the business files.
-9. **Another product.** A test runs all generators on the project `testdata/card-control`, which shares no contract and no service with `reference/`, and compiles the result. It fails when a generated file names a payment.
+9. **The versions of the contracts.** A test computes the versions of two small contracts, of which one imports the other, and compares them with the result of `sha384sum`. A second one changes a comment in a copy of `reference/` and expects a new version of each contract that imports the changed file and of no other.
+10. **Another product.** A test runs all generators on the project `testdata/card-control`, which shares no contract and no service with `reference/`, and compiles the result. It fails when a generated file names a payment.
 
 The job `check-runtime-service-publish` publishes 40 payments of two tenants as the service `gateway`, with encrypted fields, and the job `check-runtime-service` expects ten things.
 

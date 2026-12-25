@@ -67,7 +67,7 @@ func (o *{{$.Name}}Object) Record{{.Name}}(ctx context.Context, e *{{$.EventsAli
 }
 {{end}}
 func (o *{{.Name}}Object) record(ctx context.Context, key string, e proto.Message) error {
-	if err := o.tx.record(ctx, o.object, "{{.Topic}}", key, e); err != nil {
+	if err := o.tx.record(ctx, o.object, "{{.Topic}}", {{.EventsAlias}}.{{.Schema}}, key, e); err != nil {
 		return err
 	}
 	if err := o.apply(e); err != nil {

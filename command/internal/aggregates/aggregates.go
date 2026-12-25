@@ -34,7 +34,9 @@ type Aggregate struct {
 	// State is the Go type of the state.
 	State string
 	// Topic is the Protocol Buffers package of the events.
-	Topic                     string
+	Topic string
+	// Schema is the constant with the version of the contract of the events.
+	Schema                    string
 	EventsAlias, EventsImport string
 	Events                    []Event
 }
@@ -104,6 +106,7 @@ func Of(p *project.Project) (map[string][]Aggregate, error) {
 				Field:        strings.ToLower(name[:1]) + name[1:],
 				State:        states.FilesByPath[s.StatePath(s.Aggregates[declared])].Messages[0].GoIdent.GoName,
 				Topic:        events.Proto.GetPackage(),
+				Schema:       names.Schema(events.Desc.Path()),
 				EventsAlias:  string(events.GoPackageName),
 				EventsImport: events.GoImportPath.String(),
 			}

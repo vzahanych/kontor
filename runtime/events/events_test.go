@@ -46,6 +46,7 @@ import (
 
 const (
 	topic       = "gateway.v1"
+	schema      = "kontor:gateway.v1.events/1"
 	traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 )
 
@@ -216,7 +217,7 @@ func at(number int32) broker.Place {
 // recordOf returns the record that the relay would publish for an event.
 func recordOf(t *testing.T, tx db.Tx, key string, event proto.Message) *broker.Record {
 	t.Helper()
-	message, err := Publisher{Service: "gateway", Topic: topic}.Build(tx, key, event)
+	message, err := Publisher{Service: "gateway", Topic: topic, Schema: schema}.Build(tx, key, event)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +246,7 @@ func same(t *testing.T, what string, got, want []string) {
 }
 
 func TestEnvelope(t *testing.T) {
-	message, err := Publisher{Service: "gateway", Topic: topic}.Build(bank, "payment-1", wrapperspb.String("received"))
+	message, err := Publisher{Service: "gateway", Topic: topic, Schema: schema}.Build(bank, "payment-1", wrapperspb.String("received"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +257,7 @@ func TestEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if envelope.Source != "gateway" || envelope.Type != "google.protobuf.StringValue" || envelope.Tenant != "bank-a" ||
+	if envelope.Source != "gateway" || envelope.Type != "google.protobuf.StringValue" || envelope.Tenant != "bank-a" || envelope.Schema != schema ||
 		envelope.ID == "" || time.Since(envelope.Time) > time.Minute {
 		t.Errorf("the envelope is %+v", envelope)
 	}
@@ -272,7 +273,7 @@ func TestEnvelope(t *testing.T) {
 		"key too long": {bank, strings.Repeat("k", longestValue+1)},
 		"no tenant":    {tenantTx{}, "payment-1"},
 	} {
-		if _, err := (Publisher{Service: "gateway", Topic: topic}).Build(test.tx, test.key, wrapperspb.String("")); err == nil {
+		if _, err := (Publisher{Service: "gateway", Topic: topic, Schema: schema}).Build(test.tx, test.key, wrapperspb.String("")); err == nil {
 			t.Errorf("%s: Build returned no error", name)
 		}
 	}
@@ -282,7 +283,7 @@ func TestEnvelope(t *testing.T) {
 }
 
 func TestUnreadableEnvelope(t *testing.T) {
-	message, err := Publisher{Service: "gateway", Topic: topic}.Build(bank, "payment-1", wrapperspb.String(""))
+	message, err := Publisher{Service: "gateway", Topic: topic, Schema: schema}.Build(bank, "payment-1", wrapperspb.String(""))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -183,7 +183,7 @@ func (t *Tx) decode(ctx context.Context, stored eventstore.Event) (proto.Message
 	return e, t.service.keys.Decrypt(ctx, "incoming-payments", t.tx.Tenant(), e)
 }
 
-func (t *Tx) record(ctx context.Context, object *eventstore.Object, topic, key string, e proto.Message) error {
+func (t *Tx) record(ctx context.Context, object *eventstore.Object, topic, schema, key string, e proto.Message) error {
 	if err := t.service.validator.Validate(e); err != nil {
 		return fmt.Errorf("the event %s: %w", e.ProtoReflect().Descriptor().FullName(), err)
 	}
@@ -191,7 +191,7 @@ func (t *Tx) record(ctx context.Context, object *eventstore.Object, topic, key s
 	if err != nil {
 		return err
 	}
-	publisher := events.Publisher{Service: "incoming-payments", Topic: topic}
+	publisher := events.Publisher{Service: "incoming-payments", Topic: topic, Schema: schema}
 	m, err := publisher.Build(t.tx, key, encrypted)
 	if err != nil {
 		return err

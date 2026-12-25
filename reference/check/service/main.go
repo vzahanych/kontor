@@ -148,6 +148,9 @@ func ledgerAccount(n int) *transferv1.Account {
 	return &transferv1.Account{Identifier: &transferv1.Account_LedgerAddress{LedgerAddress: fmt.Sprintf("0x%040x", n)}}
 }
 
+// schemas are the versions of the contracts whose events gateway publishes.
+var schemas = map[string]string{gateway: gatewayv1.EventsSchema, screening: screeningv1.EventsSchema}
+
 // publisher sends encrypted events as the service gateway.
 type publisher struct {
 	run
@@ -177,7 +180,7 @@ func (p *publisher) send(ctx context.Context, service string, n int, event proto
 	if err != nil {
 		return err
 	}
-	record, err := publish.Record(events.Publisher{Service: service, Topic: service + ".v1"}, tenantOf(n), p.run.id(n),
+	record, err := publish.Record(events.Publisher{Service: service, Topic: service + ".v1", Schema: schemas[service]}, tenantOf(n), p.run.id(n),
 		fmt.Sprintf("00-%s-%016x-01", p.run.trace(n), n+1), event)
 	if err != nil {
 		return err
